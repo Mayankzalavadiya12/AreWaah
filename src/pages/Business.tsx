@@ -5,6 +5,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { useApp } from '../context/AppContext'
 import { Notice, PageHeading } from '../components/Layout'
 import { Icon } from '../components/Icon'
+import { Reveal } from '../components/Reveal'
 import { ImagePicker, useSelectedImage } from '../components/ImagePicker'
 import { firebaseReady, firebaseServices, liveWritesEnabled } from '../services/firebase'
 import { authProblem } from '../services/authErrors'
@@ -15,12 +16,28 @@ import { styleLabels } from '../models/styleLabels'
 
 export function Business() {
   const { t, user } = useApp()
-  return <div className="content-wrap narrow">
+  const pillars = [
+    { icon: 'grid' as const, title: t('catalog'), text: t('emptyText') },
+    { icon: 'upRight' as const, title: t('share'), text: t('businessText') },
+    { icon: 'mirror' as const, title: t('showroom'), text: t('showroomHelp') }
+  ]
+  return <div className="content-wrap">
     <PageHeading eyebrow={t('business')} title={t('businessHeading')} description={t('businessDesc')} />
     <div className="panel business-intro"><span className="step-icon"><Icon name="store" size={28} /></span>
       <h2>{t('catalog')}</h2><p>{t('businessText')}</p>
       <Link className="button button-primary" to={user ? '/dashboard' : '/login'}>{t(user ? 'openDashboard' : 'merchantSignIn')} <Icon name="arrow" /></Link>
       <Link className="button button-outline showroom-link" to="/showroom">{t('showroom')}</Link>
+    </div>
+    <div className="business-pillars">
+      {pillars.map((pillar, i) => (
+        <Reveal key={pillar.title} delay={i * 100}>
+          <article className="pillar-card">
+            <span className="step-icon"><Icon name={pillar.icon} size={22} /></span>
+            <h3>{pillar.title}</h3>
+            <p>{pillar.text}</p>
+          </article>
+        </Reveal>
+      ))}
     </div>
   </div>
 }
@@ -126,12 +143,30 @@ export function Dashboard() {
   const filtered = items.filter(item => item.title.toLowerCase().includes(search.toLowerCase()))
   return <div className="content-wrap">
     <PageHeading eyebrow={t('business')} title={t('dashboard')} description={t('businessDesc')} />
-    <div className="toolbar"><span className="account-email">{user.email}</span><button className="button button-outline" onClick={() => void logout()}>{t('logout')}</button></div>
-    {!allowed && <><Notice>{t(user.emailVerified ? 'merchantPending' : 'emailPending')}</Notice><button className="button button-outline" onClick={() => void refreshAccess()}>{t('refreshAccess')}</button></>}
-    {!user.emailVerified && <button className="button button-outline" onClick={() => void resendVerification()}>{t('resendVerification')}</button>}
-    {verificationStatus && <Notice tone="success">{verificationStatus}</Notice>}
-    {!liveWritesEnabled && <Notice>{t('writesOff')}</Notice>}
-    {error && <Notice tone="error">{t('error')}</Notice>}
+    <div className="dashboard-stack">
+      <div className="account-bar">
+        <div className="account-identity">
+          <span className="account-avatar"><Icon name="user" size={18} /></span>
+          <span className="account-email">{user.email}</span>
+        </div>
+        <button className="button button-outline" onClick={() => void logout()}>{t('logout')}</button>
+      </div>
+      {!allowed && (
+        <section className="panel verification-panel">
+          <div className="verification-head">
+            <span className="step-icon"><Icon name={user.emailVerified ? 'clock' : 'lock'} size={22} /></span>
+            <Notice>{t(user.emailVerified ? 'merchantPending' : 'emailPending')}</Notice>
+          </div>
+          <div className="inline-actions">
+            <button className="button button-primary" onClick={() => void refreshAccess()}>{t('refreshAccess')} <Icon name="arrow" /></button>
+            {!user.emailVerified && <button className="button button-outline" onClick={() => void resendVerification()}>{t('resendVerification')}</button>}
+          </div>
+        </section>
+      )}
+      {verificationStatus && <Notice tone="success">{verificationStatus}</Notice>}
+      {!liveWritesEnabled && <Notice>{t('writesOff')}</Notice>}
+      {error && <Notice tone="error">{t('error')}</Notice>}
+    </div>
     {allowed && <>
       <div className="section-toolbar"><h2>{t('catalog')}</h2>
         {liveWritesEnabled && <Link className="button button-outline" to="/dashboard/profile">{t('profile')}</Link>}

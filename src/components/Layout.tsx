@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import { Icon } from './Icon'
@@ -12,12 +12,19 @@ export function Brand() {
 export function Layout() {
   const { t, language, setLanguage, user } = useApp()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const { pathname } = useLocation()
   const close = () => setMenuOpen(false)
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
   return <div className="app-shell">
     <a href="#main" className="skip-link">{t('skip')}</a>
     {emulatorMode && <div className="emulator-banner">{t('localMode')}</div>}
-    <header className="site-header">
+    <header className={`site-header ${scrolled ? 'is-scrolled' : ''}`}>
       <div className="header-inner">
         <div onClick={close}><Brand /></div>
         <nav className={`main-nav ${menuOpen ? 'is-open' : ''}`} aria-label="Main navigation" key={pathname}>
@@ -37,11 +44,10 @@ export function Layout() {
         </div>
       </div>
     </header>
-    <main id="main"><Outlet /></main>
+    <main id="main"><div className="page-transition" key={pathname}><Outlet /></div></main>
     <footer className="site-footer">
       <div className="footer-inner"><div><Brand /><p>{t('footer')}</p></div>
-        <div className="footer-links"><Link to="/privacy">{t('privacy')}</Link><Link to="/terms">{t('terms')}</Link><Link to="/help">{t('help')}</Link><Link to="/business">{t('business')}</Link>
-          {import.meta.env.DEV && <Link to="/dev/prompt">Developer prompt</Link>}</div>
+        <div className="footer-links"><Link to="/privacy">{t('privacy')}</Link><Link to="/terms">{t('terms')}</Link><Link to="/help">{t('help')}</Link><Link to="/business">{t('business')}</Link></div>
       </div>
       <div className="footer-note">© {new Date().getFullYear()} AreyWaah · {t('visual')}</div>
     </footer>

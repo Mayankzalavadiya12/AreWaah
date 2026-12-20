@@ -80,6 +80,7 @@ export function TryRoom() {
     <PageHeading eyebrow={t('tagline')} title={trial?.title || t('tryTitle')} description={trial ? trial.shopName : t('tryDesc')} />
     <fieldset className="workspace-grid workspace-fieldset" disabled={busy}>
       <section className="panel">
+        <div className="panel-head"><span className="panel-step-badge">01 · {t('step1')}</span></div>
         {trial ? <div className="image-picker"><h3>{t('garment')}</h3><div className="upload-zone has-image"><img src={displayImageUrl(trial.imageUrl)} alt={trial.title} /></div></div> :
           <ImagePicker label={t('garment')} image={garment} onChange={v => { setGarment(v); resetResult() }} />}
         {trial && <div className="inline-actions">
@@ -114,6 +115,7 @@ export function TryRoom() {
         </>}
       </section>
       <section className="panel">
+        <div className="panel-head"><span className="panel-step-badge">02 · {t('step2')}</span></div>
         <ImagePicker label={t('person')} image={person} camera onChange={v => { setPerson(v); resetResult() }} />
         <p className="muted">{t('personHint')}</p>
         <label className="check-field"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />{t('consent')}</label>
@@ -122,10 +124,16 @@ export function TryRoom() {
         {capabilities.enabled && !supported && <Notice>{t('unsupportedStyle')}</Notice>}
         {error && <Notice tone="error">{error}</Notice>}
         <button type="button" className="button button-primary full-width" disabled={!ready || busy} onClick={() => void generate()}>
-          {busy ? t('loading') : t('generate')} <Icon name="arrow" />
+          {busy && <span className="spinner" aria-hidden="true" />}
+          {busy ? t('loading') : t('generate')} {!busy && <Icon name="arrow" />}
         </button>
       </section>
     </fieldset>
+    {busy && <div className="generating-card" role="status" aria-live="polite">
+      <strong>{t('loading')}</strong>
+      <p className="muted">{t('visual')}</p>
+      <div className="shimmer-bar" />
+    </div>}
     {contact && trial && slug && <div className="inline-actions inquiry">
       <a className="button button-outline" target="_blank" rel="noreferrer"
         href={`https://wa.me/${contact.slice(1)}?text=${encodeURIComponent(`${trial.title} · ${style} · ${window.location.origin}/try/${slug}`)}`}>{t('inquiry')}</a>
@@ -134,7 +142,7 @@ export function TryRoom() {
       <h2>{t('generated')}</h2>
       <div className="segmented"><button className={view === 'before' ? 'selected' : ''} onClick={() => setView('before')}>{t('before')}</button>
         <button className={view === 'after' ? 'selected' : ''} onClick={() => setView('after')}>{t('after')}</button></div>
-      <img className="result-image" src={view === 'before' ? person.preview : result} alt={t(view === 'before' ? 'before' : 'after')} />
+      <img key={view} className="result-image" src={view === 'before' ? person.preview : result} alt={t(view === 'before' ? 'before' : 'after')} />
       <p className="muted">{t('visual')}</p>
       <a className="button button-outline" href={result} download="areywaah-preview.png"><Icon name="download" />{t('download')}</a>
       <button className="text-button" onClick={() => { setPerson(null); setConsent(false); resetResult() }}>{t('clearPhoto')}</button>

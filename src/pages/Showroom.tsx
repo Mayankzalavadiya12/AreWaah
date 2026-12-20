@@ -55,6 +55,8 @@ export function Showroom() {
         <button className="button button-outline" onClick={() => { setWarning(false); setActivity(v => v + 1) }}>{t('keepSession')}</button></div>}
       {error && <Notice tone="error">{t('error')}</Notice>}
     </div>
-    <TryRoom key={`${slug || 'personal'}-${session}`} />
+    <div className="page-transition" key={`${slug || 'personal'}-${session}`}>
+      <TryRoom />
+    </div>
   </div>
 }

@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useEffect } from 'react'
+import { StrictMode, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { AppProvider } from './context/AppContext'
@@ -9,7 +9,6 @@ import { Business, Dashboard, GarmentEditor, Login, StoreProfile } from './pages
 import { Info, NotFound } from './pages/Info'
 import { Showroom } from './pages/Showroom'
 import './styles/app.css'
-const PromptViewer = import.meta.env.DEV ? lazy(() => import('./pages/PromptViewer').then(module => ({ default: module.PromptViewer }))) : null
 function ScrollManager() {
   const { pathname, hash } = useLocation()
   useEffect(() => {
@@ -26,7 +25,6 @@ createRoot(document.getElementById('root')!).render(
       <Route path="try/:slug" element={<TryRoom />} />
       <Route path="showroom" element={<Showroom />} />
       <Route path="showroom/:slug" element={<Showroom />} />
-      {PromptViewer && <Route path="dev/prompt" element={<Suspense fallback={<p>Loading…</p>}><PromptViewer /></Suspense>} />}
       <Route path="business" element={<Business />} />
       <Route path="login" element={<Login />} />
       <Route path="dashboard" element={<Dashboard />} />

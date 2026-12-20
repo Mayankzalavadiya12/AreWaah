@@ -13,6 +13,7 @@ export function ImagePicker({ label, image, onChange, camera = false }: {
 }) {
   const { t } = useApp()
   const [error, setError] = useState('')
+  const [dragging, setDragging] = useState(false)
   const [stream, setStream] = useState<MediaStream | null>(null)
   const video = useRef<HTMLVideoElement>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -62,9 +63,10 @@ export function ImagePicker({ label, image, onChange, camera = false }: {
       <div className="inline-actions"><button className="button button-primary" type="button" onClick={capture}>{t('capture')}</button>
       <button className="button button-outline" type="button" onClick={() => setStream(null)}>{t('cancel')}</button></div>
     </div> : <>
-      <button className={`upload-zone ${image ? 'has-image' : ''}`} type="button" onClick={() => input.current?.click()}
-        onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
-        onDrop={e => { e.preventDefault(); if (e.dataTransfer.files.length === 1) void select(e.dataTransfer.files[0]) }}>
+      <button className={`upload-zone ${image ? 'has-image' : ''} ${dragging ? 'is-dragging' : ''}`} type="button" onClick={() => input.current?.click()}
+        onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; if (!dragging) setDragging(true) }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length === 1) void select(e.dataTransfer.files[0]) }}>
         {image ? <img src={image.preview} alt={label} /> : <><span className="upload-icon"><Icon name="upload" size={24} /></span><strong>{t('upload')}</strong><small>{t('photoHint')}</small></>}
         {image && <span className="change-label">{t('change')}</span>}
       </button>

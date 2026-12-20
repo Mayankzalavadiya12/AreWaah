@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { useApp } from '../context/AppContext'
 import { Icon, type IconName } from '../components/Icon'
+import { Reveal } from '../components/Reveal'
 import hero from '../assets/hero.jpg'
 
 export function Home() {
@@ -32,15 +33,21 @@ export function Home() {
       </div>
     </section>
     <section className="experience section-wrap" id="how-it-works">
-      <div className="section-heading"><div className="eyebrow"><span />{t('stepsKicker')}</div><h2>{t('stepsTitle')}</h2><p>{t('stepsText')}</p></div>
-      <div className="steps-grid">{steps.map((step, i) => <article className="step-card" key={step.title}>
-        <div className="step-top"><span className="step-icon"><Icon name={step.icon} size={25} /></span><span className="step-number">0{i + 1}</span></div>
-        <h3>{t(step.title)}</h3><p>{t(step.text)}</p>
-      </article>)}</div>
+      <Reveal><div className="section-heading"><div className="eyebrow"><span />{t('stepsKicker')}</div><h2>{t('stepsTitle')}</h2><p>{t('stepsText')}</p></div></Reveal>
+      <div className="steps-grid">{steps.map((step, i) => <Reveal key={step.title} delay={i * 110}>
+        <article className="step-card">
+          <div className="step-top"><span className="step-icon"><Icon name={step.icon} size={25} /></span><span className="step-number">0{i + 1}</span></div>
+          <h3>{t(step.title)}</h3><p>{t(step.text)}</p>
+        </article>
+      </Reveal>)}</div>
     </section>
-    <section className="business-band section-wrap"><div className="business-band-icon"><Icon name="store" size={30} /></div>
-      <div><h2>{t('businessTitle')}</h2><p>{t('businessText')}</p></div>
-      <Link className="button button-dark" to="/business">{t('businessCTA')} <Icon name="arrow" /></Link>
-    </section>
+    <div className="section-wrap business-band-wrap">
+      <Reveal>
+        <section className="business-band"><div className="business-band-icon"><Icon name="store" size={30} /></div>
+          <div><h2>{t('businessTitle')}</h2><p>{t('businessText')}</p></div>
+          <Link className="button button-dark" to="/business">{t('businessCTA')} <Icon name="arrow" /></Link>
+        </section>
+      </Reveal>
+    </div>
   </>
 }
