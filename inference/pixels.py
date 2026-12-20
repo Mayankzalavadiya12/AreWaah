@@ -23,6 +23,16 @@ def decode_image(data: bytes) -> Image.Image:
         raise ValueError("INVALID_PHOTO") from exc
 
 
+def protected_pixels_equal(original: Image.Image, exported: Image.Image,
+                           protected: np.ndarray) -> bool:
+    """Compare normalized decoded pixels in the complete protected region."""
+    if (original.mode != "RGB" or exported.mode != "RGB" or original.size != exported.size or
+            protected.shape != (original.height, original.width) or protected.dtype != np.bool_ or
+            not protected.any()):
+        return False
+    return bool(np.array_equal(np.asarray(original)[protected], np.asarray(exported)[protected]))
+
+
 def compose_verified(original: Image.Image, candidate: Image.Image,
                      editable: np.ndarray, protected: np.ndarray) -> bytes:
     """Only call with independently verified masks and aligned candidate pixels."""
@@ -31,7 +41,8 @@ def compose_verified(original: Image.Image, candidate: Image.Image,
     shape = (original.height, original.width)
     if (editable.shape != shape or protected.shape != shape or
             editable.dtype != np.bool_ or protected.dtype != np.bool_ or
-            not editable.any() or not protected.any() or np.any(editable & protected)):
+            not editable.any() or not protected.any() or
+            not np.array_equal(protected, ~editable)):
         raise ValueError("MASK_UNCERTAIN")
     source = np.asarray(original)
     output = source.copy()
@@ -42,6 +53,7 @@ def compose_verified(original: Image.Image, candidate: Image.Image,
     with Image.open(BytesIO(data)) as reopened:
         if reopened.size != original.size or reopened.mode != "RGB":
             raise ValueError("FACE_PIXEL_CHECK_FAILED")
-        if not np.array_equal(np.asarray(reopened)[protected], source[protected]):
+        exported = ImageOps.exif_transpose(reopened).convert("RGB")
+        if not protected_pixels_equal(original, exported, protected):
             raise ValueError("FACE_PIXEL_CHECK_FAILED")
     return data

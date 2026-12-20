@@ -87,22 +87,32 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
     from fastapi.middleware.cors import CORSMiddleware
 
     paid_enabled = os.environ.get("ENABLE_PAID_PROVIDERS", "false").lower()
-    if paid_enabled not in {"false", "true"}:
-        raise RuntimeError("ENABLE_PAID_PROVIDERS must be false or true.")
+    if paid_enabled != "false":
+        raise RuntimeError("Paid provider activation is disabled by project policy.")
     if os.environ.get("FIREBASE_PROJECT_ID", "arewaah") != "arewaah":
         raise RuntimeError("Only the arewaah Firebase project is permitted.")
-    if renderer is None and paid_enabled == "true":
-        if os.environ.get("AREWAAH_FASHN_REVIEWED", "false").lower() != "true":
-            raise RuntimeError("Review synthetic FASHN output and mask coverage before enabling the renderer.")
-        key = os.environ.get("FASHN_API_KEY", "")
-        if not key:
-            raise RuntimeError("FASHN_API_KEY is required when paid inference is enabled.")
-        model_dir = os.environ.get("AREWAAH_VISION_MODELS", "inference/weights/vision")
-        from pathlib import Path
-        from .providers import FaceLockedCandidateRenderer, FashnMaxProvider
-        from .vision import MediaPipeAnalyzer
-        analyzer = MediaPipeAnalyzer(Path(model_dir))
-        renderer = FaceLockedCandidateRenderer(FashnMaxProvider(key), analyzer)
+    if renderer is None:
+        local_provider_name = os.environ.get("AREWAAH_LOCAL_PROVIDER", "").strip().lower()
+        if local_provider_name:
+            model_dir = os.environ.get("AREWAAH_LOCAL_MODEL_DIR", "")
+            if not model_dir:
+                raise RuntimeError("AREWAAH_LOCAL_MODEL_DIR is required for a local provider.")
+            vision_dir = os.environ.get("AREWAAH_VISION_MODELS", "inference/weights/vision")
+            from pathlib import Path
+            from .providers import FaceLockedCandidateRenderer, LocalFashnProvider, LocalQwenImageEditProvider
+            from .vision import MediaPipeAnalyzer
+            if local_provider_name == "fashn-vton-1.5":
+                provider = LocalFashnProvider(Path(model_dir))
+            elif local_provider_name == "qwen-image-edit-2509":
+                provider = LocalQwenImageEditProvider(Path(model_dir))
+            else:
+                raise RuntimeError("Unsupported AREWAAH_LOCAL_PROVIDER.")
+            try:
+                provider.validate_runtime()
+            except (ImportError, ValueError) as exc:
+                raise RuntimeError(f"Local model runtime is unavailable: {exc}") from None
+            analyzer = MediaPipeAnalyzer(Path(vision_dir))
+            renderer = FaceLockedCandidateRenderer(provider, analyzer)
     origins = origins or {"http://127.0.0.1:5173", "http://localhost:5173"}
     store = store or JobStore()
     address_key = secrets.token_bytes(32)

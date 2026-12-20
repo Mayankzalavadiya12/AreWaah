@@ -1,7 +1,11 @@
 """Synthetic, in-memory tests. No model, network or cloud accounts are used."""
 from io import BytesIO
 from functools import partial
+from pathlib import Path
+import sys
+import types
 import time
+import tempfile
 from uuid import uuid4
 
 from anyio.from_thread import start_blocking_portal
@@ -13,7 +17,7 @@ import pytest
 from inference.api import create_app
 from inference.catalog import catalog_path
 from inference.jobs import JobError, JobStore
-from inference.pixels import compose_verified, decode_image
+from inference.pixels import compose_verified, decode_image, protected_pixels_equal
 
 ORIGIN = {"Origin": "http://127.0.0.1:5173"}
 
@@ -77,12 +81,34 @@ def test_disabled_and_origin_guard():
         assert client.post("/v1/session").status_code == 403
 
 
-def test_paid_renderer_requires_review_before_startup(monkeypatch):
+def test_paid_provider_is_rejected_by_project_policy(monkeypatch):
     monkeypatch.setenv("ENABLE_PAID_PROVIDERS", "true")
-    monkeypatch.delenv("AREWAAH_FASHN_REVIEWED", raising=False)
     monkeypatch.setenv("FIREBASE_PROJECT_ID", "arewaah")
-    with pytest.raises(RuntimeError, match="Review synthetic FASHN output"):
+    with pytest.raises(RuntimeError, match="disabled by project policy"):
         create_app()
+
+
+def test_paid_provider_must_be_explicitly_false(monkeypatch):
+    monkeypatch.setenv("ENABLE_PAID_PROVIDERS", "yes")
+    with pytest.raises(RuntimeError, match="disabled by project policy"):
+        create_app()
+
+
+def test_local_provider_fails_closed_without_compatible_gpu(monkeypatch):
+    with tempfile.TemporaryDirectory() as directory:
+        weights = Path(directory)
+        (weights / "model.safetensors").touch()
+        (weights / "dwpose").mkdir()
+        (weights / "dwpose/yolox_l.onnx").touch()
+        (weights / "dwpose/dw-ll_ucoco_384.onnx").touch()
+        fake_torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: False))
+        monkeypatch.setitem(sys.modules, "torch", fake_torch)
+        monkeypatch.setenv("ENABLE_PAID_PROVIDERS", "false")
+        monkeypatch.setenv("AREWAAH_LOCAL_PROVIDER", "fashn-vton-1.5")
+        monkeypatch.setenv("AREWAAH_LOCAL_MODEL_DIR", directory)
+        monkeypatch.setenv("FIREBASE_PROJECT_ID", "arewaah")
+        with pytest.raises(RuntimeError, match="GPU_UNAVAILABLE"):
+            create_app()
 
 
 def test_private_job_and_quota():
@@ -131,6 +157,41 @@ def test_mask_and_catalog_validation():
         catalog_path({**document, "active": False}, slug)
     with pytest.raises(ValueError, match="INVALID_LINK"):
         catalog_path({**document, "imageUrl": "https://example.com/private"}, slug)
+
+
+def test_strict_protected_region_pixel_lock_round_trip():
+    # Synthetic image with a face-like protected region and garment-only edit.
+    yy, xx = np.mgrid[:128, :128]
+    original = np.zeros((128, 128, 3), dtype=np.uint8)
+    original[:] = (44, 90, 130)
+    face = ((xx - 64) ** 2 + (yy - 32) ** 2) <= 18 ** 2
+    original[face] = (220, 170, 130)
+    source = Image.fromarray(original, "RGB")
+    candidate = Image.new("RGB", source.size, (20, 210, 70))
+    editable = np.zeros((128, 128), dtype=bool)
+    editable[62:116, 30:99] = True
+    protected = ~editable
+
+    data = compose_verified(source, candidate, editable, protected)
+    exported = decode_image(data)
+    assert protected_pixels_equal(source, exported, protected)
+    assert np.array_equal(np.asarray(source)[protected], np.asarray(exported)[protected])
+    assert exported.getpixel((64, 32)) == source.getpixel((64, 32))
+    assert exported.getpixel((64, 80)) == (20, 210, 70)
+
+    tampered = exported.copy()
+    tampered.putpixel((64, 32), (0, 0, 0))
+    assert not protected_pixels_equal(source, tampered, protected)
+
+
+def test_strict_pixel_lock_rejects_incomplete_mask_partition():
+    source = Image.new("RGB", (128, 128), "white")
+    editable = np.zeros((128, 128), dtype=bool)
+    editable[60:, :] = True
+    protected = ~editable
+    protected[0, 0] = False
+    with pytest.raises(ValueError, match="MASK_UNCERTAIN"):
+        compose_verified(source, Image.new("RGB", source.size, "black"), editable, protected)
 
 
 def test_expiry():

@@ -3,8 +3,9 @@ AreWaah
 
 AreyWaah is a mobile-first virtual trial-room pilot. Merchants can prepare
 catalog listings and share trial links. Customers can prepare a photo and select
-a style. Real AI generation is currently unavailable while the model and
-protected-image checks await a real benchmark.
+a style. Real AI generation is currently unavailable because no compatible
+local model runtime is provisioned. The app reports this honestly; it never
+returns a fake preview.
 
 ## Quick start
 
@@ -89,7 +90,8 @@ python -m pytest -q tests/test_inference_api.py tests/test_vision.py \
 The Python API and model research are described in
 [Inference](docs/INFERENCE.md). A default local API can be started with
 `uvicorn inference.api:app --host 127.0.0.1 --port 8000 --no-access-log`.
-It reports generation unavailable until a verified renderer is connected.
+It reports generation unavailable until a local model and verified safety
+pipeline are explicitly configured.
 
 ## Routes
 
@@ -146,17 +148,16 @@ through an unrestricted command.
 See [Starter status](docs/STARTER_STATUS.md) for the acceptance matrix and
 [Execution plan](docs/EXECUTION_PLAN.md) for remaining steps. Real model
 generation, live merchant upload verification and hosted cross-device checks
-remain pending. The approved free Hugging Face research Space was not created
-because ZeroGPU hosting requires a verified account older than 30 days. The
-account was verified on 20 December 2026; retry after 19 January 2027 if it
-remains eligible. No paid upgrade was made.
+remain pending. Hugging Face ZeroGPU is optional; development and local model
+benchmarking do not depend on its eligibility. No paid upgrade was made.
 
 ## GitHub
 
 This checkout retains the history of
 [the existing repository](https://github.com/Mayankzalavadiya12/AreWaah).
-Use `git status` and `git diff` to review changes. New files are untracked.
-Commit and push only after owner approval. No commit or push has been performed.
+Use `git status` and `git diff` to review current changes. This batch is being
+published to the existing repository; Firebase Hosting deployment remains a
+separate step.
 
 ## Credits
 

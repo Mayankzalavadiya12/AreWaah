@@ -1,17 +1,16 @@
 """Research and API provider adapters. Candidates must pass local safety checks."""
-import base64
-from io import BytesIO
-import json
-import time
 from pathlib import Path
 from typing import Any, Protocol
 
-import httpx
 from PIL import Image
 
 
 class TryOnProvider(Protocol):
-    def render(self, person: Any, garment: Any, category: str) -> Any:
+    """Backend-neutral contract shared by local and future hosted engines."""
+
+    categories: tuple[str, ...]
+
+    def render(self, person: Image.Image, garment: Image.Image, category: str) -> Image.Image:
         """Return a candidate image for independent validation."""
         ...
 
@@ -20,18 +19,29 @@ class LocalFashnProvider:
     """Lazy adapter for the upstream FASHN VTON 1.5 pipeline."""
 
     def __init__(self, weights_dir: Path):
-        if not weights_dir.is_dir() or not (weights_dir / "model.safetensors").is_file():
-            raise ValueError("Model weights are missing.")
+        required = (weights_dir / "model.safetensors", weights_dir / "dwpose/yolox_l.onnx",
+                    weights_dir / "dwpose/dw-ll_ucoco_384.onnx")
+        if not weights_dir.is_dir() or not all(path.is_file() for path in required):
+            raise ValueError("FASHN model or pose weights are missing.")
         self.weights_dir = weights_dir
         self.pipeline = None
 
+    @staticmethod
+    def validate_runtime():
+        import torch
+        if not torch.cuda.is_available():
+            raise ValueError("GPU_UNAVAILABLE")
+
+    categories = ("tops", "bottoms", "one-pieces")
+
     def render(self, person: Any, garment: Any, category: str) -> Any:
-        if category not in {"tops", "bottoms", "one-pieces"}:
+        if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         if self.pipeline is None:
+            self.validate_runtime()
             from fashn_vton import TryOnPipeline
 
-            self.pipeline = TryOnPipeline(weights_dir=str(self.weights_dir))
+            self.pipeline = TryOnPipeline(weights_dir=str(self.weights_dir), device="cuda")
         result = self.pipeline(
             person_image=person,
             garment_image=garment,
@@ -43,94 +53,59 @@ class LocalFashnProvider:
         return result.images[0]
 
 
-class FashnMaxProvider:
-    """FASHN Try-On Max API, with private in-memory image transport.
+class LocalQwenImageEditProvider:
+    """Offline local adapter for Qwen Image Edit 2509 research candidates.
 
-    The API key is server-only. Input images are sent as data URIs, and the
-    response is requested as base64 so AreyWaah does not retain provider CDN
-    URLs. This returns an unverified candidate; callers must run safety checks.
+    Qwen is general image editing, not a validated virtual try-on model. This
+    adapter never downloads weights, requires a CUDA GPU with BF16 support, and
+    must only be used behind the same independent face-lock compositor.
     """
 
     categories = ("tops", "bottoms", "one-pieces")
-    endpoint = "https://api.fashn.ai"
 
-    def __init__(self, api_key: str, *, client: httpx.Client | None = None,
-                 poll_interval: float = 1.0, deadline: float = 110.0):
-        if not api_key or len(api_key) > 512:
-            raise ValueError("FASHN_API_KEY is required.")
-        self.api_key = api_key
-        self.client = client or httpx.Client(timeout=httpx.Timeout(30, read=30))
-        self.poll_interval = poll_interval
-        self.deadline = deadline
+    def __init__(self, model_dir: Path, pipeline=None):
+        if not model_dir.is_dir() or not (model_dir / "model_index.json").is_file():
+            raise ValueError("Qwen Image Edit weights are missing from the local model directory.")
+        self.model_dir = model_dir
+        self.pipeline = pipeline
 
     @staticmethod
-    def _data_uri(image: Image.Image) -> str:
-        output = BytesIO()
-        image.convert("RGB").save(output, format="JPEG", quality=92, optimize=True)
-        encoded = base64.b64encode(output.getvalue()).decode("ascii")
-        return "data:image/jpeg;base64," + encoded
+    def validate_runtime():
+        import torch
+        if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+            raise ValueError("GPU_UNAVAILABLE")
+
+    def _load(self):
+        import torch
+        self.validate_runtime()
+        from diffusers import QwenImageEditPlusPipeline
+        self.pipeline = QwenImageEditPlusPipeline.from_pretrained(
+            str(self.model_dir), torch_dtype=torch.bfloat16, local_files_only=True
+        ).to("cuda")
+        self.pipeline.set_progress_bar_config(disable=True)
 
     def render(self, person: Image.Image, garment: Image.Image, category: str) -> Image.Image:
         if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-        response = self.client.post(self.endpoint + "/v1/run", headers=headers, json={
-            "model_name": "tryon-max",
-            "inputs": {
-                "model_image": self._data_uri(person),
-                "product_image": self._data_uri(garment),
-                "resolution": "1k",
-                "generation_mode": "fast",
-                "num_images": 1,
-                "output_format": "png",
-                "return_base64": True,
-            },
-        })
-        if response.status_code >= 400:
-            raise RuntimeError("PROVIDER_FAILED") from None
-        try:
-            prediction_id = response.json()["id"]
-        except (ValueError, KeyError, TypeError):
-            raise RuntimeError("PROVIDER_FAILED") from None
-        if not isinstance(prediction_id, str) or not prediction_id or len(prediction_id) > 200:
-            raise RuntimeError("PROVIDER_FAILED")
-
-        stop_at = time.monotonic() + self.deadline
-        while time.monotonic() < stop_at:
-            status_response = self.client.get(
-                self.endpoint + "/v1/status/" + prediction_id,
-                headers={"Authorization": f"Bearer {self.api_key}"},
+        if self.pipeline is None:
+            self._load()
+        import torch
+        prompt = (
+            f"Edit image 1 only by dressing the same adult person in the garment shown in image 2. "
+            f"This is a {category} try-on. Preserve the person's face, hair, identity, pose, hands, "
+            "body proportions, lighting, and background. Change only the garment. Do not add people, "
+            "accessories, text, or other objects."
+        )
+        with torch.inference_mode():
+            result = self.pipeline(
+                image=[person, garment], prompt=prompt,
+                generator=torch.Generator(device="cuda").manual_seed(20261220),
+                true_cfg_scale=4.0, negative_prompt=" ", num_inference_steps=40,
+                guidance_scale=1.0, num_images_per_prompt=1,
             )
-            if status_response.status_code >= 400:
-                raise RuntimeError("PROVIDER_FAILED") from None
-            try:
-                result = status_response.json()
-            except (ValueError, TypeError):
-                raise RuntimeError("PROVIDER_FAILED") from None
-            if result.get("status") == "failed":
-                raise RuntimeError("PROVIDER_FAILED")
-            if result.get("status") == "completed":
-                outputs = result.get("output")
-                if not isinstance(outputs, list) or len(outputs) != 1 or not isinstance(outputs[0], str):
-                    raise RuntimeError("PROVIDER_FAILED")
-                prefix = "data:image/png;base64,"
-                if not outputs[0].startswith(prefix):
-                    raise RuntimeError("PROVIDER_FAILED")
-                try:
-                    raw = base64.b64decode(outputs[0][len(prefix):], validate=True)
-                    if len(raw) > 50 * 1024 * 1024:
-                        raise ValueError
-                    with Image.open(BytesIO(raw)) as image:
-                        if image.format != "PNG":
-                            raise ValueError
-                        image.load()
-                        return image.convert("RGB")
-                except (ValueError, OSError, json.JSONDecodeError):
-                    raise RuntimeError("PROVIDER_FAILED") from None
-            if result.get("status") not in {"starting", "in_queue", "processing"}:
-                raise RuntimeError("PROVIDER_FAILED")
-            time.sleep(self.poll_interval)
-        raise ValueError("ENGINE_TIMEOUT")
+        if not getattr(result, "images", None):
+            raise RuntimeError("The Qwen edit model returned no candidate.")
+        return result.images[0]
 
 
 class FaceLockedCandidateRenderer:
@@ -140,9 +115,9 @@ class FaceLockedCandidateRenderer:
     representative synthetic results is still required before public release.
     """
 
-    categories = FashnMaxProvider.categories
+    categories = LocalFashnProvider.categories
 
-    def __init__(self, provider: FashnMaxProvider, analyzer):
+    def __init__(self, provider: TryOnProvider, analyzer):
         self.provider, self.analyzer = provider, analyzer
 
     def render(self, person: Image.Image, garment: Image.Image, category: str) -> bytes:

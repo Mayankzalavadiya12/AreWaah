@@ -3,18 +3,21 @@
 Checks run on 20 December 2026
 
 - TypeScript, ESLint, seven Vitest tests and the Vite production build passed.
-- Twelve Python tests passed across inference, vision, provider and claim helpers.
-- Firestore and Storage emulator authorization tests passed, including denied
-  cross-tenant operations, deletion, invalid references and revocation.
+- Eighteen Python tests passed across inference, vision, provider, strict
+  protected-pixel comparison and claim helpers. This count is the current run.
+- The latest Firestore and Storage emulator run could not start: Firebase CLI
+  requires Java 25 or newer, while this shell's active Java runtime is older.
+  The saved previous emulator result below does not cover this code change.
 - Chrome route checks passed at 360, 390, 768 and 1440 pixels.
   A local emulator workflow passed account creation, verification-email resend,
   sign-in, profile, listing preview, publish, QR, public inquiry, edit and revoke.
 - Production npm dependency audit reported zero vulnerabilities. The full
   development dependency audit reported moderate advisories in CLI tooling.
 
-The emulator tests can print expected permission-denied errors. They do not
-exercise the live project. Real uploads, hosted links, camera permissions on
-physical devices and model output remain unverified.
+Previous emulator authorization tests passed, including denied cross-tenant
+operations, deletion, invalid references and revocation. Emulator tests do
+not exercise the live project. Real uploads, hosted links, camera permissions
+on physical devices and model output remain unverified.
 
 ## Commands
 
