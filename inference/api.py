@@ -1,0 +1,238 @@
+"""Private inference API. Rendering is disabled until a verified renderer is installed."""
+import asyncio
+from contextlib import asynccontextmanager, suppress
+import hashlib
+import hmac
+import os
+import secrets
+from typing import Protocol
+from uuid import UUID
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ValidationError
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartParser
+
+from .catalog import FirebaseCatalog
+from .jobs import JobError, JobStore
+from .pixels import MAX_BYTES, decode_image
+
+# Starlette otherwise spills larger uploads to disk. The request limit below
+# is smaller than this threshold, so portrait bytes stay in memory.
+MultiPartParser.spool_max_size = 24 * 1024 * 1024
+MAX_REQUEST = 22 * 1024 * 1024
+ERRORS = {"INVALID_PHOTO", "LINK_REVOKED", "INVALID_LINK", "UNSUPPORTED_STYLE",
+          "MASK_UNCERTAIN", "ALIGNMENT_FAILED", "FACE_PIXEL_CHECK_FAILED"}
+
+
+class VerifiedRenderer(Protocol):
+    """An audited renderer must return a lossless PNG after all safety checks."""
+    categories: tuple[str, ...]
+
+    def render(self, person, garment, category: str) -> bytes: ...
+
+
+class TrialRequest(BaseModel):
+    type: str
+    style: str
+    category: str
+    request_id: UUID
+    consent: bool
+    slug: str | None = None
+    neckline: str | None = None
+    sleeve: str | None = None
+
+
+class LimitsMiddleware:
+    def __init__(self, app, origins: set[str]):
+        self.app, self.origins = app, origins
+        self.slots = asyncio.Semaphore(4)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope["headers"])
+        method = scope["method"]
+        if method in {"POST", "DELETE"}:
+            origin = headers.get(b"origin", b"").decode("latin1")
+            if origin not in self.origins:
+                return await JSONResponse({"detail": "ORIGIN_DENIED"}, 403)(scope, receive, send)
+        if method != "POST":
+            return await self.app(scope, receive, send)
+        try:
+            size = int(headers.get(b"content-length", b"0"))
+        except ValueError:
+            size = -1
+        if size < 0 or size > MAX_REQUEST:
+            return await JSONResponse({"detail": "REQUEST_TOO_LARGE"}, 413)(scope, receive, send)
+        if scope["path"] == "/v1/try-on" and b"content-length" not in headers:
+            return await JSONResponse({"detail": "LENGTH_REQUIRED"}, 411)(scope, receive, send)
+        if self.slots.locked():
+            return await JSONResponse({"detail": "ENGINE_BUSY"}, 429)(scope, receive, send)
+        async with self.slots:
+            count = 0
+            async def limited_receive():
+                nonlocal count
+                message = await receive()
+                count += len(message.get("body", b""))
+                if count > MAX_REQUEST:
+                    raise HTTPException(413, "REQUEST_TOO_LARGE")
+                return message
+            await self.app(scope, limited_receive, send)
+
+
+def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
+               store: JobStore | None = None, origins: set[str] | None = None):
+    from fastapi.middleware.cors import CORSMiddleware
+
+    paid_enabled = os.environ.get("ENABLE_PAID_PROVIDERS", "false").lower()
+    if paid_enabled not in {"false", "true"}:
+        raise RuntimeError("ENABLE_PAID_PROVIDERS must be false or true.")
+    if os.environ.get("FIREBASE_PROJECT_ID", "arewaah") != "arewaah":
+        raise RuntimeError("Only the arewaah Firebase project is permitted.")
+    if renderer is None and paid_enabled == "true":
+        if os.environ.get("AREWAAH_FASHN_REVIEWED", "false").lower() != "true":
+            raise RuntimeError("Review synthetic FASHN output and mask coverage before enabling the renderer.")
+        key = os.environ.get("FASHN_API_KEY", "")
+        if not key:
+            raise RuntimeError("FASHN_API_KEY is required when paid inference is enabled.")
+        model_dir = os.environ.get("AREWAAH_VISION_MODELS", "inference/weights/vision")
+        from pathlib import Path
+        from .providers import FaceLockedCandidateRenderer, FashnMaxProvider
+        from .vision import MediaPipeAnalyzer
+        analyzer = MediaPipeAnalyzer(Path(model_dir))
+        renderer = FaceLockedCandidateRenderer(FashnMaxProvider(key), analyzer)
+    origins = origins or {"http://127.0.0.1:5173", "http://localhost:5173"}
+    store = store or JobStore()
+    address_key = secrets.token_bytes(32)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        async def prune():
+            while True:
+                await asyncio.sleep(15)
+                store.prune()
+        task = asyncio.create_task(prune())
+        yield
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        store.close()
+        analyzer = getattr(renderer, "analyzer", None)
+        if analyzer is not None:
+            analyzer.close()
+        provider = getattr(renderer, "provider", None)
+        client = getattr(provider, "client", None)
+        if client is not None:
+            client.close()
+
+    app = FastAPI(title="AreyWaah inference", lifespan=lifespan, docs_url=None,
+                  redoc_url=None, openapi_url=None)
+    app.add_middleware(LimitsMiddleware, origins=origins)
+    app.add_middleware(CORSMiddleware, allow_origins=list(origins),
+                       allow_methods=["GET", "POST", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type", "X-Session-Token"],
+                       allow_credentials=False)
+
+    @app.exception_handler(JobError)
+    async def job_error(_request, exc):
+        return JSONResponse({"detail": exc.code}, exc.status, headers={"Cache-Control": "no-store"})
+
+    @app.middleware("http")
+    async def no_store(request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    def address(request):
+        # The server must run without trusting arbitrary forwarded headers.
+        host = request.client.host if request.client else "unknown"
+        return hmac.new(address_key, host.encode(), hashlib.sha256).hexdigest()
+
+    def bearer(request):
+        value = request.headers.get("authorization", "")
+        if not value.startswith("Bearer ") or len(value) > 200:
+            raise JobError("JOB_NOT_FOUND", 404)
+        return value[7:]
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/v1/capabilities")
+    def capabilities():
+        return {"enabled": renderer is not None, "categories": list(renderer.categories) if renderer else [],
+                "types": ["ready-made"] if renderer else [], "max_concurrent": 1}
+
+    @app.post("/v1/session")
+    def session(request: Request):
+        if renderer is None:
+            raise HTTPException(503, "PROVIDER_NOT_CONFIGURED")
+        return {"token": store.session(address(request)), "expires_in": 900}
+
+    @app.post("/v1/try-on", status_code=202)
+    async def try_on(request: Request):
+        if renderer is None:
+            raise HTTPException(503, "PROVIDER_NOT_CONFIGURED")
+        token = request.headers.get("x-session-token", "")
+        store.check_request(token, address(request))
+        async with request.form(max_files=4, max_fields=8, max_part_size=4096) as form:
+            allowed = {"person", "garment", "type", "style", "category", "request_id", "consent", "slug", "neckline", "sleeve", "pallu", "blouse"}
+            if set(form) - allowed or any(len(form.getlist(k)) != 1 for k in form):
+                raise HTTPException(400, "INVALID_REQUEST")
+            try:
+                meta = TrialRequest.model_validate({k: form.get(k) for k in
+                    ("type", "style", "category", "request_id", "consent", "slug", "neckline", "sleeve")})
+            except ValidationError:
+                raise HTTPException(400, "INVALID_REQUEST") from None
+            if not meta.consent:
+                raise HTTPException(400, "CONSENT_REQUIRED")
+            if (meta.type != "ready-made" or meta.style != "Standard" or meta.category not in renderer.categories
+                or meta.neckline or meta.sleeve or form.get("pallu") or form.get("blouse")):
+                raise HTTPException(422, "UNSUPPORTED_STYLE")
+            person_file, garment_file = form.get("person"), form.get("garment")
+            if not isinstance(person_file, UploadFile) or (meta.slug and garment_file is not None):
+                raise HTTPException(400, "INVALID_REQUEST")
+            if not meta.slug and not isinstance(garment_file, UploadFile):
+                raise HTTPException(400, "INVALID_REQUEST")
+            person_data = await person_file.read(MAX_BYTES + 1)
+            garment_data = await garment_file.read(MAX_BYTES + 1) if isinstance(garment_file, UploadFile) else None
+        if meta.slug:
+            if catalog is None:
+                raise HTTPException(503, "CATALOG_NOT_CONFIGURED")
+            try:
+                garment_data = await asyncio.to_thread(catalog.resolve, meta.slug, meta.type, meta.style, meta.category)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc) if str(exc) in ERRORS else "INVALID_LINK") from None
+            except Exception:
+                raise HTTPException(503, "CATALOG_UNAVAILABLE") from None
+        try:
+            person, garment = decode_image(person_data), decode_image(garment_data or b"")
+        except ValueError:
+            raise HTTPException(422, "INVALID_PHOTO") from None
+        job_id, job_token = store.submit(token, address(request),
+            lambda: renderer.render(person, garment, meta.category))
+        return {"job_id": job_id, "token": job_token, "state": "running"}
+
+    @app.get("/v1/jobs/{job_id}")
+    def status(job_id: str, request: Request):
+        return store.status(job_id, bearer(request))
+
+    @app.get("/v1/jobs/{job_id}/result")
+    def result(job_id: str, request: Request):
+        return Response(store.result(job_id, bearer(request)), media_type="image/png")
+
+    @app.delete("/v1/jobs/{job_id}", status_code=204)
+    def delete(job_id: str, request: Request):
+        store.delete(job_id, bearer(request))
+        return Response(status_code=204)
+
+    return app
+
+
+# No model is enabled by environment variables alone. A reviewed implementation
+# must explicitly supply a VerifiedRenderer when constructing the app.
+app = create_app(origins=set(os.environ.get("AREWAAH_ALLOWED_ORIGINS",
+    "http://127.0.0.1:5173,http://localhost:5173").split(",")))

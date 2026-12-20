@@ -1,0 +1,17 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function approvedOwner(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.get('merchant', false) == true && request.auth.token.get('email_verified', false) == true;
+    }
+    match /merchants/{uid}/catalog/{filename} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if resource == null && approvedOwner(uid) && filename.matches('^[a-f0-9]{40}[.]webp$')
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType == 'image/webp';
+      allow update, delete: if false;
+    }
+  }
+}

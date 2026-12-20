@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function approved() {
+      return request.auth != null && request.auth.token.get('merchant', false) == true
+        && request.auth.token.get('email_verified', false) == true;
+    }
+    function owns(uid) { return approved() && request.auth.uid == uid; }
+    function validSlug(id) { return id.matches('^[a-f0-9]{40}$'); }
+    function validStyles(d) {
+      return d.styles is list && d.styles.size() > 0 && (
+        (d.type == 'ready-made' && d.styles.hasOnly(['Standard'])) ||
+        (d.type == 'saree' && d.styles.hasOnly(['Gujarati seedha pallu', 'Classic Nivi', 'Bengali', 'Modern designer'])) ||
+        (d.type == 'fabric' && d.styles.hasOnly(['Kurta', 'Shirt', 'Sherwani', 'Nehru jacket', 'Kurti', 'Anarkali', 'Lehenga choli']))
+      );
+    }
+    function validShared(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 100
+        && d.shopName is string && d.shopName.size() > 0 && d.shopName.size() <= 100
+        && d.ownerUid is string && d.active is bool
+        && d.imageUrl is string
+        && (d.imageUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/(arewaah[.]appspot[.]com|arewaah[.]firebasestorage[.]app)/o/.*')
+          || d.imageUrl.matches('supabase://arewaah-catalog/merchants/[A-Za-z0-9_-]{1,128}/catalog/[a-f0-9]{40}[.]webp'))
+        && (d.get('category', null) == null || (d.type == 'ready-made' && d.category in ['tops', 'bottoms', 'one-pieces']))
+        && validStyles(d) && d.updatedAt == request.time;
+    }
+    function samePublic(a, b) {
+      return a.ownerUid == b.ownerUid && a.title == b.title && a.shopName == b.shopName
+        && a.type == b.type && a.get('category', null) == b.get('category', null)
+        && a.styles == b.styles && a.imageUrl == b.imageUrl && a.active == b.active;
+    }
+    function validPrivate(d, uid, id) {
+      return d.keys().hasOnly(['ownerUid', 'title', 'shopName', 'type', 'category', 'styles', 'imageUrl', 'imagePath', 'slug', 'active', 'price', 'createdAt', 'updatedAt'])
+        && validShared(d) && uid.matches('^[A-Za-z0-9_-]{1,128}$') && d.ownerUid == uid && d.slug == id
+        && (d.imageUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/(arewaah[.]appspot[.]com|arewaah[.]firebasestorage[.]app)/o/merchants%2F' + uid + '%2Fcatalog%2F' + id + '[.]webp([?].*)?')
+          || d.imageUrl == 'supabase://arewaah-catalog/merchants/' + uid + '/catalog/' + id + '.webp')
+        && d.imagePath == 'merchants/' + uid + '/catalog/' + id + '.webp'
+        && d.createdAt is timestamp && (d.get('price', null) == null || (d.get('price', 0) is number && d.get('price', 0) >= 0));
+    }
+    function validPublic(d) {
+      return d.keys().hasOnly(['ownerUid', 'title', 'shopName', 'type', 'category', 'styles', 'imageUrl', 'active', 'updatedAt'])
+        && validShared(d);
+    }
+    match /merchants/{uid}/garments/{id} {
+      allow read: if owns(uid);
+      allow create: if owns(uid) && validSlug(id) && validPrivate(request.resource.data, uid, id)
+        && request.resource.data.active == true && request.resource.data.createdAt == request.time
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/publicTryLinks/$(id)).data);
+      allow update: if owns(uid) && validSlug(id) && validPrivate(request.resource.data, uid, id)
+        && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'shopName', 'type', 'category', 'styles', 'active', 'price', 'updatedAt'])
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/publicTryLinks/$(id)).data);
+      allow delete: if false;
+    }
+    match /publicTryLinks/{id} {
+      allow get: if resource.data.active == true || owns(resource.data.ownerUid);
+      allow list, delete: if false;
+      allow create: if approved() && validSlug(id) && validPublic(request.resource.data)
+        && request.resource.data.ownerUid == request.auth.uid && request.resource.data.active == true
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/merchants/$(request.auth.uid)/garments/$(id)).data);
+      allow update: if owns(resource.data.ownerUid) && validSlug(id) && validPublic(request.resource.data)
+        && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'shopName', 'type', 'category', 'styles', 'active', 'updatedAt'])
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/merchants/$(request.auth.uid)/garments/$(id)).data);
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,5 @@
+# Gradio and `spaces` are provided by the Hugging Face Spaces runtime.
+# Pin the PyTorch pair because the FASHN pipeline depends on their ABI match.
+torch==2.8.0
+torchvision==0.23.0
+fashn-vton @ git+https://github.com/fashn-AI/fashn-vton-1.5.git@194a30deb69ebf9acc445a13a8695a0d85aa16ea

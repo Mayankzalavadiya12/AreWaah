@@ -1,0 +1,82 @@
+# Firebase and catalog storage
+
+## Current services
+
+The project is `arewaah`. The registered Web App supplies public SDK configuration
+in the ignored `.env.local`. Email/password authentication and the default
+Firestore database in Mumbai (`asia-south1`) were enabled with owner approval.
+The project remains on Spark. The console confirmed publication of the approved
+style update in `firebase/firestore.rules`. A copy of that release is
+`firebase/firestore.published-v3.rules`.
+
+The separately approved Supabase Free project AreyWaah
+(`rbnliqvuydqpgbobfbhk`, Mumbai) supplies catalog image storage. Firebase
+third-party authentication is configured for `arewaah`. The bucket and insert
+policy in `firebase/supabase-catalog.sql` were applied in its SQL editor.
+See [Supabase Firebase authentication](https://supabase.com/docs/guides/auth/third-party/firebase-auth).
+No Firebase Storage, Realtime Database or Cloud Functions were provisioned.
+The Firebase Storage rules in this repository support local emulator testing.
+
+## Data and access
+
+| Path | Contents |
+| --- | --- |
+| `merchants/{uid}` | Private store profile, optional phone and sharing consent |
+| `merchants/{uid}/garments/{slug}` | Owner's catalog, image references, styles and optional private details |
+| `publicTryLinks/{slug}` | Sanitized active trial metadata |
+| `publicShopContacts/{slug}` | Optional phone shared with consent for an active link |
+
+Slugs are 160 random bits. Individual active links are readable without login;
+listing is denied. Approved merchants require a verified email and custom claim
+`merchant: true`. Catalog and link changes are batched and checked for matching
+fields. Revocation disables new link reads. The rules deny deletion and
+reactivation. Public contact reads also require current profile consent.
+
+The public `arewaah-catalog` bucket stores merchant garment references under
+`merchants/{uid}/catalog/{random}.webp`. Its policy checks the Firebase issuer,
+audience, verified email, merchant claim and UID prefix. Inserts cannot overwrite
+existing files. Public image URLs can remain accessible after revocation or
+withdrawal of contact consent. Failed publishing can leave an orphaned image.
+There is no automatic cleanup. Review and approve a cleanup process separately.
+Customer portraits never belong in this bucket or Firestore.
+
+## Web configuration
+
+Copy `.env.example` to `.env.local` and use the public web configuration from
+Project settings → Your apps in the `arewaah` console. Use the Supabase project's
+URL and publishable key. Never put a service-role key, admin private key or
+password in a `VITE_` variable. Only `arewaah` is accepted by the app.
+
+`VITE_ENABLE_LIVE_WRITES` is false by default. Enabling it permits real account
+and catalog operations. Obtain approval for a live test before enabling it.
+The local emulator mode uses isolated services and enables local writes.
+
+## Merchant approval
+
+No live merchant claim has been assigned. Create an account through the app,
+verify its email, then approve the specific UID before granting the claim.
+The admin script requires the Firebase Admin Python SDK and authorized
+Application Default Credentials in a trusted local environment. With local
+Google user credentials, set `GOOGLE_CLOUD_QUOTA_PROJECT=arewaah` for the API
+request if required. Use a credential
+with appropriate Firebase Authentication permissions. Do not share credentials
+in chat or place them in the repository.
+
+```sh
+source inference/.venv/bin/activate
+python scripts/bootstrap_merchant.py --uid APPROVED_UID
+# Only after approval of this specific UID
+python scripts/bootstrap_merchant.py --uid APPROVED_UID --apply --confirm-uid APPROVED_UID
+```
+
+The first command is a read-only eligibility check. The second preserves other
+claims and adds `role: authenticated` and `merchant: true`. The script rejects
+unverified or disabled accounts and refuses emulator credentials. Sign out and
+back in after assignment to refresh the token. If credentials are unavailable,
+use a secure authorized administrative environment. Never export a key into the
+frontend.
+
+The owner approved the newly registered merchant account, but the latest
+server-side check still returned `email_verified: false`. No claim was assigned.
+The temporary local Google credential was removed. Verify the latest AreyWaah
+email and recheck before granting access.

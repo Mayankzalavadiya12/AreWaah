@@ -1,0 +1,118 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function approved() {
+      return request.auth != null && request.auth.token.get('merchant', false) == true
+        && request.auth.token.get('email_verified', false) == true;
+    }
+    function owns(uid) { return approved() && request.auth.uid == uid; }
+    function validSlug(id) { return id.matches('^[a-f0-9]{40}$'); }
+    function validStyles(d) {
+      return d.styles is list && d.styles.size() > 0 && (
+        (d.type == 'ready-made' && d.styles.hasOnly(['Standard'])) ||
+        (d.type == 'saree' && d.styles.hasOnly(['Gujarati seedha pallu', 'Classic Nivi', 'Bengali', 'Modern designer'])) ||
+        (d.type == 'fabric' && d.styles.hasOnly(['Kurta', 'Shirt', 'Formal shirt', 'Casual shirt', 'Sherwani', 'Nehru jacket', 'Blazer', 'Kurti', 'Salwar suit', 'Anarkali', 'Gown', 'Lehenga choli']))
+      );
+    }
+    function validReference(value, uid) {
+      return value == null || (value is string && (
+        value.matches('supabase://arewaah-catalog/merchants/' + uid + '/catalog/[a-f0-9]{40}[.]webp') ||
+        value.matches('https://firebasestorage[.]googleapis[.]com/v0/b/(arewaah[.]appspot[.]com|arewaah[.]firebasestorage[.]app)/o/merchants%2F' + uid + '%2Fcatalog%2F[a-f0-9]{40}[.]webp([?].*)?')
+      ));
+    }
+    function validShared(d) {
+      return d.title is string && d.title.size() > 0 && d.title.size() <= 100
+        && d.shopName is string && d.shopName.size() > 0 && d.shopName.size() <= 100
+        && d.ownerUid is string && d.active is bool
+        && d.imageUrl is string
+        && (d.imageUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/(arewaah[.]appspot[.]com|arewaah[.]firebasestorage[.]app)/o/.*')
+          || d.imageUrl.matches('supabase://arewaah-catalog/merchants/[A-Za-z0-9_-]{1,128}/catalog/[a-f0-9]{40}[.]webp'))
+        && (d.get('category', null) == null || (d.type == 'ready-made' && d.category in ['tops', 'bottoms', 'one-pieces']))
+        && (d.get('palluImageUrl', null) == null && d.get('blouseImageUrl', null) == null ||
+          (d.type == 'saree' && validReference(d.get('palluImageUrl', null), d.ownerUid)
+            && validReference(d.get('blouseImageUrl', null), d.ownerUid)))
+        && validStyles(d) && d.updatedAt == request.time;
+    }
+    function samePublic(a, b) {
+      return a.ownerUid == b.ownerUid && a.title == b.title && a.shopName == b.shopName
+        && a.type == b.type && a.get('category', null) == b.get('category', null)
+        && a.get('palluImageUrl', null) == b.get('palluImageUrl', null)
+        && a.get('blouseImageUrl', null) == b.get('blouseImageUrl', null)
+        && a.styles == b.styles && a.imageUrl == b.imageUrl && a.active == b.active;
+    }
+    function optionalText(value, limit) {
+      return value == null || (value is string && value.size() <= limit);
+    }
+    function validPrivate(d, uid, id) {
+      return d.keys().hasOnly(['ownerUid', 'title', 'shopName', 'type', 'category', 'styles', 'imageUrl', 'imagePath', 'slug', 'active', 'price', 'sku', 'color', 'notes', 'availability', 'palluImageUrl', 'blouseImageUrl', 'createdAt', 'updatedAt'])
+        && validShared(d) && uid.matches('^[A-Za-z0-9_-]{1,128}$') && d.ownerUid == uid && d.slug == id
+        && (d.imageUrl.matches('https://firebasestorage[.]googleapis[.]com/v0/b/(arewaah[.]appspot[.]com|arewaah[.]firebasestorage[.]app)/o/merchants%2F' + uid + '%2Fcatalog%2F' + id + '[.]webp([?].*)?')
+          || d.imageUrl == 'supabase://arewaah-catalog/merchants/' + uid + '/catalog/' + id + '.webp')
+        && d.imagePath == 'merchants/' + uid + '/catalog/' + id + '.webp'
+        && optionalText(d.get('sku', null), 80) && optionalText(d.get('color', null), 100)
+        && optionalText(d.get('notes', null), 1000)
+        && (d.get('availability', null) == null || d.availability in ['available', 'limited', 'unavailable'])
+        && d.createdAt is timestamp && (d.get('price', null) == null || (d.get('price', 0) is number && d.get('price', 0) >= 0));
+    }
+    function validPublic(d) {
+      return d.keys().hasOnly(['ownerUid', 'title', 'shopName', 'type', 'category', 'styles', 'imageUrl', 'palluImageUrl', 'blouseImageUrl', 'active', 'updatedAt'])
+        && validShared(d);
+    }
+    match /merchants/{uid} {
+      allow get: if owns(uid);
+      allow list, delete: if false;
+      allow create, update: if owns(uid)
+        && request.resource.data.keys().hasOnly(['shopName', 'phone', 'shareWhatsApp', 'updatedAt'])
+        && request.resource.data.shopName is string && request.resource.data.shopName.size() > 0
+        && request.resource.data.shopName.size() <= 100
+        && request.resource.data.shareWhatsApp is bool
+        && (request.resource.data.get('phone', null) == null ||
+          (request.resource.data.phone is string && request.resource.data.phone.matches('^[+][1-9][0-9]{7,14}$')))
+        && (!request.resource.data.shareWhatsApp || request.resource.data.get('phone', null) != null)
+        && request.resource.data.updatedAt == request.time;
+    }
+    function contactAllowed(d, id) {
+      let profile = get(/databases/$(database)/documents/merchants/$(d.ownerUid)).data;
+      let link = get(/databases/$(database)/documents/publicTryLinks/$(id)).data;
+      return link.active == true && link.ownerUid == d.ownerUid
+        && profile.shareWhatsApp == true && profile.phone == d.phone;
+    }
+    function validContact(d, id) {
+      let profile = getAfter(/databases/$(database)/documents/merchants/$(request.auth.uid)).data;
+      let link = getAfter(/databases/$(database)/documents/publicTryLinks/$(id)).data;
+      return d.keys().hasOnly(['ownerUid', 'phone', 'updatedAt'])
+        && d.ownerUid == request.auth.uid && d.phone == profile.phone
+        && profile.shareWhatsApp == true && link.active == true && link.ownerUid == request.auth.uid
+        && d.updatedAt == request.time;
+    }
+    match /publicShopContacts/{id} {
+      allow get: if contactAllowed(resource.data, id) || owns(resource.data.ownerUid);
+      allow list, delete: if false;
+      allow create: if approved() && validSlug(id) && validContact(request.resource.data, id);
+      allow update: if owns(resource.data.ownerUid) && validContact(request.resource.data, id);
+    }
+    match /merchants/{uid}/garments/{id} {
+      allow read: if owns(uid);
+      allow create: if owns(uid) && validSlug(id) && validPrivate(request.resource.data, uid, id)
+        && request.resource.data.active == true && request.resource.data.createdAt == request.time
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/publicTryLinks/$(id)).data);
+      allow update: if owns(uid) && validSlug(id) && validPrivate(request.resource.data, uid, id)
+        && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'shopName', 'type', 'category', 'styles', 'active', 'price', 'sku', 'color', 'notes', 'availability', 'updatedAt'])
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/publicTryLinks/$(id)).data);
+      allow delete: if false;
+    }
+    match /publicTryLinks/{id} {
+      allow get: if resource.data.active == true || owns(resource.data.ownerUid);
+      allow list, delete: if false;
+      allow create: if approved() && validSlug(id) && validPublic(request.resource.data)
+        && request.resource.data.ownerUid == request.auth.uid && request.resource.data.active == true
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/merchants/$(request.auth.uid)/garments/$(id)).data);
+      allow update: if owns(resource.data.ownerUid) && validSlug(id) && validPublic(request.resource.data)
+        && resource.data.active == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'shopName', 'type', 'category', 'styles', 'active', 'updatedAt'])
+        && samePublic(request.resource.data, getAfter(/databases/$(database)/documents/merchants/$(request.auth.uid)/garments/$(id)).data);
+      allow delete: if false;
+    }
+  }
+}

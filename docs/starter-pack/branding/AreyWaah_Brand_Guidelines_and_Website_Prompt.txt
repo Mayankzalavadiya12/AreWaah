@@ -1,0 +1,52 @@
+AREYWAAH — BRAND GUIDELINES & WEBSITE IMPLEMENTATION BRIEF
+20 December 2026 | Proposed visual identity, v1
+
+1. BRAND FOUNDATION
+Brand name: AreyWaah (exact capitalization, no whitespace in the primary wordmark).
+Brand descriptor: Your virtual trial room.
+Master tagline: See it on you.
+Marketing tagline: Try before you wear.
+Campaign idea: Every look. Still you.
+Positioning: A digital garment-preview platform for customers and clothing merchants; users upload a photo, select a garment or fabric and preview the look. The product begins with Indian fashion and is designed to support international clothing categories. It does not guarantee measurements, physical fit or perfect AI output.
+Personality: warm, curious, clear, modern, inclusive, confident, trustworthy.
+
+2. THREE-LANGUAGE COPY
+English: See it on you. | Try before you wear. | Try on this outfit | Upload your photo | Choose a garment | Generate preview | Compare looks | Share trial link
+Hindi: पहनने से पहले, खुद पर देखें। | इस कपड़े को आज़माएँ | अपनी फोटो अपलोड करें | कपड़ा चुनें | प्रीव्यू बनाएँ | लुक की तुलना करें | ट्रायल लिंक साझा करें
+Gujarati: પહેરતાં પહેલાં, પોતાના પર જુઓ. | આ કપડું અજમાવો | તમારો ફોટો અપલોડ કરો | કપડું પસંદ કરો | પ્રીવ્યૂ બનાવો | લુકની સરખામણી કરો | ટ્રાયલ લિંક શેર કરો
+Use complete translations for errors, consent, loading, empty states and business features; never mix languages unintentionally.
+
+3. LOGO SYSTEM
+Primary mark: an original AW woven-ribbon monogram set within a slim mirror-inspired frame, alongside the bold AreyWaah wordmark. It represents the digital mirror and draped fabric. Use the supplied design concept as the visual reference.
+Primary lockup: coral emblem, near-black wordmark on ivory. Separate tagline from the wordmark for small headers.
+Reversed lockup: coral emblem, ivory wordmark on ink.
+App icon: black simplified AW monogram on coral. Check the simplified mark for clarity at 16, 24, 32 and 48 px; use it for favicon, PWA and QR branding only once finalized.
+Do not stretch, rotate, add gradients, sparkle icons, generic hanger motifs, shadows or other decoration. Preserve at least half the height of the AW emblem as clear space. Use one consistent logo throughout the product. The generated concept should be professionally traced into vector artwork for exact cross-size and print reproducibility before a public launch.
+
+4. COLOR SYSTEM
+Ink             #171719 — primary typography and dark surface
+Coral           #FF684F — signature brand color and primary action surface
+Ivory           #FFF8EF — primary brand background
+Amber           #FFCB54 — restrained accent for selected highlights
+White           #FFFFFF — cards on ivory
+Use near-black text over coral/amber for buttons, and ivory text on ink. Do not use coral for small text on white; test contrast and keyboard-focus indicators under WCAG. Errors and success states need semantic colors and text, not brand color alone.
+
+5. TYPOGRAPHY
+English: Manrope (600–800 for headings) and Inter (400–600 for interface), or use one consistent family if preferred to minimize loading.
+Hindi: Noto Sans Devanagari.
+Gujarati: Noto Sans Gujarati.
+Use self-hosted or licensed font files where possible; test all glyphs and line heights. Brand wordmark is custom logo artwork, not a plain system-font recreation.
+
+6. WEB DESIGN SYSTEM
+Mobile-first, responsive, editorial fashion photography, whitespace, readable contrast, friendly text and restrained 12–16 px rounding. Use local or licensed garment imagery and permissioned model photos. Avoid stock AI imagery, gradients, excessive glassmorphism, neon, generic sparkle icons, and fake generated outputs.
+Home hero: Show your next look before you wear it. Primary CTA: Try it on. Secondary CTA: For businesses.
+Merchant: AreyWaah Business — garment catalog, publish link, QR, manage items and actual analytics.
+Customer: AreyWaah — open link, choose language, upload photo, select style, request preview, compare.
+Future: AreyWaah Mirror (showroom), AreyWaah Studio (merchant content), AreyWaah API (developer integrations).
+Never claim size accuracy or use fake before/after comparisons. Explain that previews are visual simulations. Enforce original protected face-pixel validation as specified in the development blueprint.
+
+7. COPY-PASTE IMPLEMENTATION INSTRUCTION
+Use the exact brand name AreyWaah across the project. Replace the earlier temporary name Vastra Mirror in UI copy, landing pages, metadata, README, onboarding, merchant and customer screens; avoid altering established technical identifiers blindly if already deployed. Use the supplied AreyWaah logo artwork and consistent variants, never invent a second mark. Adopt the color palette and type system above across React, CSS/Tailwind components, mobile and desktop, all navigation, errors, loading and empty states; create shared theme tokens rather than hardcoded colors. Support English, Hindi and Gujarati on every page. Implement proper focus, responsive layouts, accessible contrast, authentic imagery, logo alt text, app favicon and manifest metadata. Use the prior product development prompt as the functional contract; this brief changes branding, not technical requirements or backend choices. Provide the correctly branded final site and screenshots, run build/lint/tests and summarize actual completed features. Do not claim to have deployed if deployment was not verified.
+
+8. NAMING STATUS
+AreyWaah is the founder-selected working brand. An initial web search found businesses using Arey Waah in food service; the domain areywaah.in appears in a September 2024 registration report. No direct fashion virtual-try-on match surfaced in the initial queries, but this is not a trademark clearance or a current domain-availability confirmation. Check exact and phonetic trademarks for relevant goods/services and verify domain and handle availability before public registration. Suggested starter host: areywaah.vercel.app or areywaah.web.app if available. Suggested alternative future domain: getareywaah.com or tryareywaah.com if available. Suggested handle: @areywaah or @tryareywaah (not checked). Do not add a registered-trademark symbol unless entitled to use it.
