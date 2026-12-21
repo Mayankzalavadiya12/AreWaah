@@ -243,7 +243,7 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             if form.get("consent") != "true":
                 raise HTTPException(400, "CONSENT_REQUIRED")
             category = form.get("category", "tops")
-            if ("one-pieces" if category == "saree" else category) not in renderer.categories:
+            if not isinstance(category, str) or {"saree": "one-pieces", "kurta": "tops"}.get(category, category) not in renderer.categories:
                 raise HTTPException(422, "UNSUPPORTED_STYLE")
             photo = form.get("person")
             if not isinstance(photo, UploadFile):
@@ -287,7 +287,8 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             if not meta.consent:
                 raise HTTPException(400, "CONSENT_REQUIRED")
             saree = meta.type == "saree" and meta.category == "one-pieces" and not meta.slug
-            if ((meta.type != "ready-made" and not saree) or meta.style != "Standard" or meta.category not in renderer.categories
+            kurta = meta.type == "fabric" and meta.category == "tops" and meta.style == "Kurta" and not meta.slug
+            if (not (kurta or ((meta.type == "ready-made" or saree) and meta.style == "Standard")) or meta.category not in renderer.categories
                 or meta.neckline or meta.sleeve or form.get("pallu") or form.get("blouse")):
                 raise HTTPException(422, "UNSUPPORTED_STYLE")
             person_file, garment_file = form.get("person"), form.get("garment")
@@ -326,7 +327,7 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
         def render(report):
             report(3)
             if hasattr(renderer, "preview_mask"):
-                return renderer.render(person, garment, "saree" if saree else meta.category, signature, quality, report,
+                return renderer.render(person, garment, "saree" if saree else "kurta" if kurta else meta.category, signature, quality, report,
                                        **({"fabric": fabric} if fabric is not None else {}))
             return renderer.render(person, garment, meta.category)
         def completed(job_id):

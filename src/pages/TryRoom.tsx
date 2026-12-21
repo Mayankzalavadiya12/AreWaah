@@ -114,6 +114,7 @@ function TrialSession({ slug }: { slug?: string }) {
     } catch { if (!abort.signal.aborted) setSuggestion(t('manualHint')) }
     finally { if (!abort.signal.aborted) setDetecting(false) }
   }
+  const kurta = !slug && type === 'fabric' && style === 'Kurta'
   async function generate(reviewOnly = false) {
     if (!person || !ready || busy || !category) return
     setFabricPreview(false)
@@ -121,7 +122,7 @@ function TrialSession({ slug }: { slug?: string }) {
     const abort = new AbortController()
     controller.current = abort
     try {
-      const checked = mask ?? await reviewMask(person.blob, consent, abort.signal, category, type === 'saree')
+      const checked = mask ?? await reviewMask(person.blob, consent, abort.signal, kurta ? 'kurta' : type === 'saree' ? 'saree' : category)
       if (abort.signal.aborted) {
         if (!mask) URL.revokeObjectURL(checked.url)
         return
@@ -132,7 +133,7 @@ function TrialSession({ slug }: { slug?: string }) {
       }
       if (!mask) URL.revokeObjectURL(checked.url)
       setProgress(1)
-      const image = await generatePreview({ fabric: garment?.blob, onFabricPreview: () => setFabricPreview(true), merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: type === 'saree' ? 'saree' : 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
+      const image = await generatePreview({ fabric: garment?.blob, onFabricPreview: () => setFabricPreview(true), merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: kurta ? 'fabric' : type === 'saree' ? 'saree' : 'ready-made', style: kurta ? 'Kurta' : 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
       if (abort.signal.aborted) URL.revokeObjectURL(image)
       else { setMask(null); setResult(image); setView('after') }
     } catch (e) {
@@ -173,11 +174,11 @@ function TrialSession({ slug }: { slug?: string }) {
                 onClick={() => {
                   choose(kind, target)
                   if (label === 'mensKurta') {
-                    setStyle('Kurta'); setNeckline('mandarin'); setSleeve('full')
+                    setQuality('quality'); setStyle('Kurta'); setNeckline('mandarin'); setSleeve('full')
                   }
                 }}>{t(label)}</button>)}
             </div>
-            <p className="muted">{t(type === 'ready-made' ? 'optionalHint' : type === 'saree' ? 'sariHint' : 'swatchHint')}</p>
+            <p className="muted">{t(kurta ? 'kurtaHint' : type === 'ready-made' ? 'optionalHint' : type === 'saree' ? 'sariHint' : 'swatchHint')}</p>
             <ImagePicker label={t(type === 'ready-made' ? 'garment' : type)} image={garment} onChange={v => {
               detection.current?.abort(); setDetecting(false); setSuggestion('')
               setGarment(v); resetResult()
@@ -187,6 +188,7 @@ function TrialSession({ slug }: { slug?: string }) {
             {type !== 'ready-made' && <label className="field">{t('style')}
               <select value={style} onChange={e => {
                 setStyle(e.target.value)
+                if (e.target.value === 'Kurta') setQuality('quality')
                 setNeckline(e.target.value === 'Kurta' ? 'mandarin' : 'round')
                 setSleeve(e.target.value === 'Kurta' ? 'full' : 'short')
                 if (type === 'fabric') setCategory(fabricCategory(e.target.value))
@@ -248,8 +250,8 @@ function TrialSession({ slug }: { slug?: string }) {
         {!capabilities.enabled && <Notice>{t('unavailable')}</Notice>}
         {capabilities.enabled && (type !== 'ready-made' || category) && !supported && <Notice>{t('unsupportedStyle')}</Notice>}
         {mask && <div aria-live="polite">
-          <img className="result-image" src={mask.url} alt={t(type === 'saree' ? 'sareeMaskHint' : 'maskHint')} />
-          <p>{t(type === 'saree' ? 'sareeMaskHint' : 'maskHint')}</p>
+          <img className="result-image" src={mask.url} alt={t(kurta ? 'kurtaHint' : type === 'saree' ? 'sareeMaskHint' : 'maskHint')} />
+          <p>{t(kurta ? 'kurtaHint' : type === 'saree' ? 'sareeMaskHint' : 'maskHint')}</p>
           <button type="button" className="button button-outline" onClick={resetResult}>{t('cancel')}</button>
         </div>}
         {error && <Notice tone="error">{error}</Notice>}

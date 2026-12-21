@@ -48,11 +48,11 @@ export async function suggestCategory(garment: Blob, signal: AbortSignal) {
   return isCategory(data.category) ? data.category : undefined
 }
 
-export async function reviewMask(person: Blob, consent: boolean, signal: AbortSignal, category: GarmentCategory, saree = false) {
+export async function reviewMask(person: Blob, consent: boolean, signal: AbortSignal, category: GarmentCategory | "saree" | "kurta") {
   if (!base || !consent) throw new Error('PROVIDER_NOT_CONFIGURED')
   const token = await createSession(signal)
   const form = new FormData()
-  form.set('category', saree ? 'saree' : category)
+  form.set('category', category)
   form.set('person', person, 'person.png')
   form.set('consent', 'true')
   const response = await checked(await fetch(base + '/v1/mask', {

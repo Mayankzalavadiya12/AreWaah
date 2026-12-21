@@ -187,7 +187,16 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, c
             chin = face[:, 1].max()
             if 0 < chin < shoulder_y and (labels == 1).any():
                 cutoff = chin + .04 * (hip_y - shoulder_y)
-        editable[:int(np.ceil(cutoff * height))] = False
+        # On distant portraits a missing face anchor used to slice across
+        # the chest. Admit shoulder cloth only with independent agreement.
+        if labels is not None and category == "tops":
+            band = np.arange(height)[:, None] < cutoff * height
+            above = np.arange(height)[:, None] < (shoulder_y - .24 * (hip_y - shoulder_y)) * height
+            verified = np.isin(labels, [3, 4]) & (scores[4] > .62)
+            verified &= np.max(scores[[1, 2, 3, 5]], axis=0) < .18
+            editable[above | (band & ~verified)] = False
+        else:
+            editable[:int(np.ceil(cutoff * height))] = False
         if labels is not None:
             editable[np.isin(labels, [1, 2, 9, 11, 13])] = False
         head = (scores[1] > .12) | (scores[3] > .12)

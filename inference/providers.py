@@ -37,7 +37,7 @@ class LocalFashnProvider:
 
     categories = ("tops", "bottoms", "one-pieces")
 
-    def render(self, person: Any, garment: Any, category: str, steps=20, report=None, *, saree=False, preserve_pose=False) -> Any:
+    def render(self, person: Any, garment: Any, category: str, steps=20, report=None, *, saree=False, kurta=False, preserve_pose=False) -> Any:
         if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         if self.pipeline is None:
@@ -61,11 +61,12 @@ class LocalFashnProvider:
 
             hook = self.pipeline.tryon_model.final_layer.register_forward_hook(step_done)
         try:
+            options = {}
+            if saree or kurta:
+                options = dict(garment_photo_type="flat-lay", seed=137 if preserve_pose else 42,
+                               segmentation_free=preserve_pose if saree else not preserve_pose)
             result = self.pipeline(person_image=person, garment_image=garment,
-                                   category=category, num_samples=1, num_timesteps=steps,
-                                   **({"garment_photo_type": "flat-lay", "segmentation_free": preserve_pose,
-                                       "seed": 137 if preserve_pose else 42}
-                                      if saree else {}))
+                                   category=category, num_samples=1, num_timesteps=steps, **options)
         finally:
             if hook:
                 hook.remove()
@@ -171,11 +172,14 @@ class FaceLockedCandidateRenderer:
             from .apple import local_parser
             labels = local_parser(str(self.provider.weights_dir.resolve())).predict(np.array(person))
         saree = category == "saree"
-        clothing, _ = propose_tops_masks(analysis, person.size, labels, category)
+        clothing, _ = propose_tops_masks(analysis, person.size, labels, "tops" if category == "kurta" else category)
         editable = clothing
         if saree:
             from .drape import drape_area
             editable = drape_area(analysis, labels, editable)
+        elif category == "kurta":
+            from .drape import kurta_area
+            editable = kurta_area(analysis, labels, clothing)
         return analysis, editable, clothing
 
     @staticmethod
@@ -197,7 +201,8 @@ class FaceLockedCandidateRenderer:
     def render(self, person: Image.Image, garment: Image.Image, category: str,
                confirmation: str = "", quality="quality", report=None, *, fabric=None) -> bytes:
         saree = category == "saree"
-        model_category = "one-pieces" if saree else category
+        kurta = category == "kurta"
+        model_category = "one-pieces" if saree else "tops" if kurta else category
         if model_category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         from .vision import validate_alignment
@@ -209,17 +214,17 @@ class FaceLockedCandidateRenderer:
                 raise ValueError("MASK_UNCERTAIN")
             local = isinstance(self.provider, LocalFashnProvider)
             steps = 7 if quality == "fast" else 20
-            # Retry only failed saree candidates. Keep the reviewed source mask
+            # Retry only failed saree or kurta candidates. Keep the reviewed source mask
             # and run the same geometry and fabric checks on both attempts.
-            for retry in range(2 if local and saree else 1):
+            for retry in range(2 if local and (saree or kurta) else 1):
                 def progress(value):
                     if report:
-                        report(67 + .31 * value if retry else .72 * value if saree else value)
+                        report(67 + .31 * value if retry else .72 * value if saree or kurta else value)
 
                 if local:
                     candidate = self.provider.render(
                         person, garment, model_category, 10 if retry else steps,
-                        progress if report else None, saree=saree, preserve_pose=bool(retry))
+                        progress if report else None, saree=saree, kurta=kurta, preserve_pose=bool(retry))
                 else:
                     candidate = self.provider.render(person, garment, category)
                 generated = None
@@ -227,22 +232,22 @@ class FaceLockedCandidateRenderer:
                     if abs(person.width / person.height - candidate.width / candidate.height) > .01:
                         raise ValueError("ALIGNMENT_FAILED")
                     aligned = candidate.convert("RGB").resize(person.size, Image.Resampling.LANCZOS)
-                    generated = self.analyzer.analyze(aligned if saree else candidate)
+                    generated = self.analyzer.analyze(aligned if saree or kurta else candidate)
                     validate_alignment(analysis, generated)
-                    if saree:
+                    if saree or kurta:
                         import numpy as np
                         from .apple import local_parser
                         from .drape import fit_drape
                         parser = local_parser(str(self.provider.weights_dir.resolve()))
                         aligned, fitted = fit_drape(aligned, editable, clothing,
-                                                      parser.predict(np.array(aligned)), generated)
+                                                      parser.predict(np.array(aligned)), generated, kurta=kurta)
                         editable = fitted
                     break
                 except ValueError as exc:
-                    if str(exc) not in ("MASK_UNCERTAIN", "ALIGNMENT_FAILED") or not saree or not local:
+                    if str(exc) not in ("MASK_UNCERTAIN", "ALIGNMENT_FAILED") or not (saree or kurta) or not local:
                         raise
                     import logging
-                    logging.getLogger("uvicorn.error").info("Saree candidate %d rejected: %s", retry + 1, exc)
+                    logging.getLogger("uvicorn.error").info("%s candidate %d rejected: %s", category, retry + 1, exc)
                     if retry:
                         if fabric is None:
                             raise

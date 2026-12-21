@@ -34,17 +34,19 @@ def drape_area(analysis, labels, clothing):
     return (clothing | lower.astype(bool)) & ~protected
 
 
-def fit_drape(aligned, area, clothing, generated_labels, generated):
+def fit_drape(aligned, area, clothing, generated_labels, generated, *, kurta=False):
     """Use only generated fabric. Keep original arm positions and background."""
     h, w = area.shape
     scale = min(w, h)
-    cloth = np.isin(generated_labels, [3, 4, 5, 6, 7, 10])
+    cloth = np.isin(generated_labels, [3, 4] if kurta else [3, 4, 5, 6, 7, 10])
     cloth &= generated.confidence[4] > .34
     cloth &= np.max(generated.confidence[[1, 2, 3]], axis=0) < .25
     cloth &= area
     # Drop isolated fragments on the background before extending the skirt.
     _, components, stats, _ = cv2.connectedComponentsWithStats(cloth.astype(np.uint8))
     keep = stats[:, cv2.CC_STAT_AREA] >= max(12, int(h * w * .0006))
+    if kurta:
+        keep &= np.isin(np.arange(len(keep)), np.unique(components[clothing]))
     keep[0] = False
     cloth = keep[components]
     old = area & clothing
@@ -106,3 +108,26 @@ def fabric_preview(person, fabric, analysis, area, clothing):
     result = source.copy()
     result[y:y+h, x:x+w][region] = np.clip(sample[region] * light[region, None], 0, 255).astype(np.uint8)
     return Image.fromarray(result), mask
+
+
+def kurta_area(analysis, labels, shirt):
+    """Allow the generated hem to cover trousers, stopping above the knees."""
+    from .vision import upper_crop
+    if labels is None or upper_crop(analysis):
+        return shirt
+    h, w = shirt.shape
+    pose = analysis.pose
+    hip = pose[[23, 24]].mean(axis=0)
+    shoulders = pose[[11, 12]]
+    length = hip[1] - shoulders[:, 1].mean()
+    knee = pose[[25, 26], 1].mean() if min(analysis.visibility[[25, 26]]) > .65 else hip[1] + length
+    end = min(h, int((hip[1] + .86 * (knee - hip[1])) * h))
+    start = max(0, int((hip[1] - .3 * length) * h))
+    radius = int(abs(shoulders[0, 0] - shoulders[1, 0]) * w * .72)
+    center = int(hip[0] * w)
+    zone = np.zeros_like(shirt)
+    if end > start:
+        zone[start:end, max(0, center-radius):center+radius] = True
+    zone &= np.isin(labels, [0, 3, 4, 5, 6, 7])
+    zone &= np.max(analysis.confidence[[1, 2, 3, 5]], axis=0) < .2
+    return shirt | zone
