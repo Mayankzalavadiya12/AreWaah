@@ -36,7 +36,7 @@ def upper_crop(analysis: Analysis) -> bool:
                 (np.any(hips > 1) or np.any(analysis.visibility[[23, 24]] < .8)))
 
 
-def visible_bodice(analysis, labels, size):
+def visible_bodice(analysis, labels, size, *, saree=False):
     """Restrict a waist-up preview to visible, shoulder-connected fabric."""
     import cv2
     width, height = size
@@ -47,7 +47,7 @@ def visible_bodice(analysis, labels, size):
     if (np.min(analysis.visibility[[11, 12]]) < .8 or abs(left[0] - right[0]) < .15
             or max(left[1], right[1]) > .78):
         raise ValueError("MASK_UNCERTAIN")
-    garment = np.isin(labels, [3, 4]) & (scores[4] > .55)
+    garment = np.isin(labels, [3, 4, 5, 10] if saree else [3, 4]) & (scores[4] > .55)
     garment &= np.max(scores[[1, 2, 3, 5]], axis=0) < .2
     cutoff = max(left[1], right[1]) + .04
     if usable_face(analysis):
@@ -60,7 +60,7 @@ def visible_bodice(analysis, labels, size):
     _, regions = cv2.connectedComponents(garment.astype(np.uint8))
     x0, x1 = sorted(int(p[0] * width) for p in (left, right))
     y = int(max(left[1], right[1]) * height)
-    ids = regions[y:min(height, y + height // 4), x0:x1]
+    ids = regions[y:(height if saree else min(height, y + height // 4)), x0:x1]
     editable = garment & np.isin(regions, np.unique(ids[ids > 0]))
     if not .02 <= editable.mean() <= .75:
         raise ValueError("MASK_UNCERTAIN")
@@ -75,8 +75,10 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, c
             or not all(np.isfinite(a).all() for a in (pose, vis, scores))
             or np.any(pose[[11, 12]] < 0) or np.any(pose[[11, 12]] > 1)):
         raise ValueError("MASK_UNCERTAIN")
-    if upper_crop(analysis) and category in ("one-pieces", "tops"):
-        return visible_bodice(analysis, labels, size)
+    if upper_crop(analysis) and category in ("one-pieces", "tops", "saree"):
+        return visible_bodice(analysis, labels, size, saree=category == "saree")
+    if category == "saree":
+        category = "one-pieces"
     if np.any(pose[[23, 24]] < 0) or np.any(pose[[23, 24]] > 1):
         raise ValueError("MASK_UNCERTAIN")
     anchored = usable_face(analysis)

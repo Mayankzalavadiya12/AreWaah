@@ -37,7 +37,7 @@ class LocalFashnProvider:
 
     categories = ("tops", "bottoms", "one-pieces")
 
-    def render(self, person: Any, garment: Any, category: str, steps=20, report=None, *, saree=False) -> Any:
+    def render(self, person: Any, garment: Any, category: str, steps=20, report=None, *, saree=False, preserve_pose=False) -> Any:
         if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         if self.pipeline is None:
@@ -63,7 +63,8 @@ class LocalFashnProvider:
         try:
             result = self.pipeline(person_image=person, garment_image=garment,
                                    category=category, num_samples=1, num_timesteps=steps,
-                                   **({"garment_photo_type": "flat-lay", "segmentation_free": False}
+                                   **({"garment_photo_type": "flat-lay", "segmentation_free": preserve_pose,
+                                       "seed": 137 if preserve_pose else 42}
                                       if saree else {}))
         finally:
             if hook:
@@ -170,7 +171,7 @@ class FaceLockedCandidateRenderer:
             from .apple import local_parser
             labels = local_parser(str(self.provider.weights_dir.resolve())).predict(np.array(person))
         saree = category == "saree"
-        clothing, _ = propose_tops_masks(analysis, person.size, labels, "one-pieces" if saree else category)
+        clothing, _ = propose_tops_masks(analysis, person.size, labels, category)
         editable = clothing
         if saree:
             from .drape import drape_area
@@ -206,24 +207,44 @@ class FaceLockedCandidateRenderer:
             analysis, editable, clothing = self._prepare(person, category)
             if self._signature(person, editable) != confirmation:
                 raise ValueError("MASK_UNCERTAIN")
-            if isinstance(self.provider, LocalFashnProvider):
-                candidate = self.provider.render(person, garment, model_category, 7 if quality == "fast" else 20, report, saree=saree)
-            else:
-                candidate = self.provider.render(person, garment, category)
+            local = isinstance(self.provider, LocalFashnProvider)
+            steps = 7 if quality == "fast" else 20
+            # Retry only failed saree candidates. Keep the reviewed source mask
+            # and run the same geometry and fabric checks on both attempts.
+            for retry in range(2 if local and saree else 1):
+                def progress(value):
+                    if report:
+                        report(67 + .31 * value if retry else .72 * value if saree else value)
+
+                if local:
+                    candidate = self.provider.render(
+                        person, garment, model_category, 10 if retry else steps,
+                        progress if report else None, saree=saree, preserve_pose=bool(retry))
+                else:
+                    candidate = self.provider.render(person, garment, category)
+                generated = None
+                try:
+                    if abs(person.width / person.height - candidate.width / candidate.height) > .01:
+                        raise ValueError("ALIGNMENT_FAILED")
+                    aligned = candidate.convert("RGB").resize(person.size, Image.Resampling.LANCZOS)
+                    generated = self.analyzer.analyze(aligned if saree else candidate)
+                    validate_alignment(analysis, generated)
+                    if saree:
+                        import numpy as np
+                        from .apple import local_parser
+                        from .drape import fit_drape
+                        parser = local_parser(str(self.provider.weights_dir.resolve()))
+                        aligned, fitted = fit_drape(aligned, editable, clothing,
+                                                      parser.predict(np.array(aligned)), generated)
+                        editable = fitted
+                    break
+                except ValueError as exc:
+                    if str(exc) not in ("MASK_UNCERTAIN", "ALIGNMENT_FAILED") or not saree or not local or retry:
+                        raise
+                    del candidate
+                    del generated
             if report:
-                report(96)
-            if abs(person.width / person.height - candidate.width / candidate.height) > .01:
-                raise ValueError("ALIGNMENT_FAILED")
-            aligned = candidate.convert("RGB").resize(person.size, Image.Resampling.LANCZOS)
-            generated = self.analyzer.analyze(aligned if saree else candidate)
-            validate_alignment(analysis, generated)
-            if saree:
-                import numpy as np
-                from .apple import local_parser
-                from .drape import fit_drape
-                parser = local_parser(str(self.provider.weights_dir.resolve()))
-                aligned, editable = fit_drape(aligned, editable, clothing,
-                                              parser.predict(np.array(aligned)), generated)
+                report(98)
         # Feather inward. compose_verified copies all protected pixels exactly.
         import cv2
         import numpy as np

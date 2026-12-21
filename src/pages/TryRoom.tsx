@@ -140,6 +140,7 @@ function TrialSession({ slug }: { slug?: string }) {
         setError(code === 'QUOTA_EXHAUSTED' || code === 'ENGINE_BUSY' ? t('quotaError') :
           code === 'LINK_REVOKED' ? t('missingText') :
           code === 'UNSUPPORTED_STYLE' ? t('unsupportedStyle') :
+          type === 'saree' && code === 'ALIGNMENT_FAILED' ? t('sareeFitError') :
           ['MASK_UNCERTAIN', 'ALIGNMENT_FAILED', 'FACE_PIXEL_CHECK_FAILED'].includes(code) ? t('safetyError') :
           code === 'INVALID_PHOTO' ? t('imageError') : t('error'))
       }
