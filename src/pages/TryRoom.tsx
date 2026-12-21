@@ -57,6 +57,7 @@ function TrialSession({ slug }: { slug?: string }) {
   const [error, setError] = useState('')
   const [mask, setMask] = useState<{ token: string; confirmation: string; url: string } | null>(null)
   useEffect(() => () => { if (mask) URL.revokeObjectURL(mask.url) }, [mask])
+  const [fabricPreview, setFabricPreview] = useState(false)
   const [result, setResult] = useState('')
   const [view, setView] = useState<'before' | 'after'>('after')
   useEffect(() => {
@@ -115,6 +116,7 @@ function TrialSession({ slug }: { slug?: string }) {
   }
   async function generate(reviewOnly = false) {
     if (!person || !ready || busy || !category) return
+    setFabricPreview(false)
     setProgress(0); setBusy(true); setResult(''); setError('')
     const abort = new AbortController()
     controller.current = abort
@@ -130,7 +132,7 @@ function TrialSession({ slug }: { slug?: string }) {
       }
       if (!mask) URL.revokeObjectURL(checked.url)
       setProgress(1)
-      const image = await generatePreview({ merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: type === 'saree' ? 'saree' : 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
+      const image = await generatePreview({ fabric: garment?.blob, onFabricPreview: () => setFabricPreview(true), merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: type === 'saree' ? 'saree' : 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
       if (abort.signal.aborted) URL.revokeObjectURL(image)
       else { setMask(null); setResult(image); setView('after') }
     } catch (e) {
@@ -273,6 +275,7 @@ function TrialSession({ slug }: { slug?: string }) {
       <h2>{t('generated')}</h2>
       <div className="segmented"><button className={view === 'before' ? 'selected' : ''} onClick={() => setView('before')}>{t('before')}</button>
         <button className={view === 'after' ? 'selected' : ''} onClick={() => setView('after')}>{t('after')}</button></div>
+      {fabricPreview && view === 'after' && <p role="status">{t('fabricPreviewNote')}</p>}
       <img key={view} className="result-image" src={view === 'before' ? person.preview : result} alt={t(view === 'before' ? 'before' : 'after')} />
       <p className="muted">{t('visual')}</p>
       <a className="button button-outline" href={result} download="areywaah-preview.png"><Icon name="download" />{t('download')}</a>

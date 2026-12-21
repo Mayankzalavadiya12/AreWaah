@@ -36,6 +36,12 @@ def upper_crop(analysis: Analysis) -> bool:
                 (np.any(hips > 1) or np.any(analysis.visibility[[23, 24]] < .8)))
 
 
+def visible_saree_only(analysis):
+    """Use the existing silhouette when a drape hides arm or hip landmarks."""
+    return (upper_crop(analysis) or np.any(analysis.visibility[[13, 14, 15, 16]] < .55)
+            or np.any(analysis.visibility[[23, 24]] < .8))
+
+
 def visible_bodice(analysis, labels, size, *, saree=False):
     """Restrict a waist-up preview to visible, shoulder-connected fabric."""
     import cv2
@@ -75,8 +81,10 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, c
             or not all(np.isfinite(a).all() for a in (pose, vis, scores))
             or np.any(pose[[11, 12]] < 0) or np.any(pose[[11, 12]] > 1)):
         raise ValueError("MASK_UNCERTAIN")
-    if upper_crop(analysis) and category in ("one-pieces", "tops", "saree"):
-        return visible_bodice(analysis, labels, size, saree=category == "saree")
+    if category == "saree" and visible_saree_only(analysis):
+        return visible_bodice(analysis, labels, size, saree=True)
+    if upper_crop(analysis) and category in ("one-pieces", "tops"):
+        return visible_bodice(analysis, labels, size)
     if category == "saree":
         category = "one-pieces"
     if np.any(pose[[23, 24]] < 0) or np.any(pose[[23, 24]] > 1):

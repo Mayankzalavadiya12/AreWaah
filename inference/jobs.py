@@ -31,6 +31,7 @@ class Job:
     token_hash: str
     expires: float
     progress: int = 0
+    fabric_preview: bool = False
     state: str = "running"
     result: bytes | None = None
     error: str | None = None
@@ -103,11 +104,12 @@ class JobStore:
             job_id, token = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
             self.jobs[job_id] = Job(digest(token), self.clock() + 900)
             self.busy = True
-        def report(percent):
+        def report(percent, *, fabric_preview=False):
             with self.lock:
                 job = self.jobs.get(job_id)
                 if job is None:
                     raise ValueError("CANCELLED")
+                job.fabric_preview |= fabric_preview
                 job.progress = max(job.progress, min(99, int(percent)))
 
         self.executor.submit(self._run, job_id, (lambda: render(report)) if tracked else render, on_success)
@@ -163,7 +165,7 @@ class JobStore:
     def status(self, job_id: str, token: str):
         with self.lock:
             job = self._authorized(job_id, token)
-            return {"state": job.state, "error": job.error, "progress": 100 if job.state == "complete" else job.progress}
+            return {**({"fabricPreview": True} if job.fabric_preview else {}), "state": job.state, "error": job.error, "progress": 100 if job.state == "complete" else job.progress}
 
     def result(self, job_id: str, token: str) -> bytes:
         with self.lock:

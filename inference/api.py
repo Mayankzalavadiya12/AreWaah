@@ -276,7 +276,7 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             quality = form.get("quality", "quality")
             if quality not in ("fast", "quality"):
                 raise HTTPException(400, "INVALID_REQUEST")
-            allowed = {"quality", "confirmation", "person", "garment", "type", "style", "category", "request_id", "consent", "slug", "neckline", "sleeve", "pallu", "blouse"}
+            allowed = {"quality", "confirmation", "person", "garment", "type", "style", "category", "request_id", "consent", "slug", "neckline", "sleeve", "pallu", "blouse", "fabric"}
             if set(form) - allowed or any(len(form.getlist(k)) != 1 for k in form):
                 raise HTTPException(400, "INVALID_REQUEST")
             try:
@@ -295,6 +295,10 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
                 raise HTTPException(400, "INVALID_REQUEST")
             if not meta.slug and not isinstance(garment_file, UploadFile):
                 raise HTTPException(400, "INVALID_REQUEST")
+            fabric_file = form.get("fabric")
+            if fabric_file is not None and (not saree or not isinstance(fabric_file, UploadFile)):
+                raise HTTPException(400, "INVALID_REQUEST")
+            fabric_data = await fabric_file.read(MAX_BYTES + 1) if fabric_file else None
             person_data = await person_file.read(MAX_BYTES + 1)
             garment_data = await garment_file.read(MAX_BYTES + 1) if isinstance(garment_file, UploadFile) else None
         owner = None
@@ -315,13 +319,15 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             except Exception:
                 raise HTTPException(503, "CATALOG_UNAVAILABLE") from None
         try:
+            fabric = decode_image(fabric_data) if fabric_data is not None else None
             person, garment = decode_image(person_data), decode_image(garment_data or b"")
         except ValueError:
             raise HTTPException(422, "INVALID_PHOTO") from None
         def render(report):
             report(3)
             if hasattr(renderer, "preview_mask"):
-                return renderer.render(person, garment, "saree" if saree else meta.category, signature, quality, report)
+                return renderer.render(person, garment, "saree" if saree else meta.category, signature, quality, report,
+                                       **({"fabric": fabric} if fabric is not None else {}))
             return renderer.render(person, garment, meta.category)
         def completed(job_id):
             if activity and owner:

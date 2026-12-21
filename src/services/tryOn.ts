@@ -72,6 +72,8 @@ export async function generatePreview(input: {
   sessionToken?: string
   confirmation?: string
   person: Blob
+  fabric?: Blob
+  onFabricPreview?: () => void
   garment?: Blob
   slug?: string
   type: GarmentType
@@ -91,6 +93,7 @@ export async function generatePreview(input: {
   if (input.confirmation) form.set('confirmation', input.confirmation)
   form.set('person', input.person, 'person.png')
   if (input.garment && !input.slug) form.set('garment', input.garment, 'garment.webp')
+  if (input.fabric && input.type === 'saree') form.set('fabric', input.fabric, 'fabric.webp')
   if (input.slug) form.set('slug', input.slug)
   form.set('type', input.type); form.set('style', input.style); form.set('category', input.category)
   if (input.type === 'fabric') {
@@ -112,10 +115,11 @@ export async function generatePreview(input: {
     const deadline = Date.now() + 130000
     while (Date.now() < deadline) {
       const statusResponse = await checked(await fetch(path, { headers, signal: input.signal, cache: 'no-store', credentials: 'omit' }))
-      const status: { state: string; error?: string; progress?: number } = await statusResponse.json()
+      const status: { state: string; error?: string; progress?: number; fabricPreview?: boolean } = await statusResponse.json()
       if (typeof status.progress === 'number') input.onProgress?.(status.progress)
       if (status.state === 'failed') throw new Error(status.error || 'ENGINE_FAILED')
       if (status.state === 'complete') {
+        if (status.fabricPreview) input.onFabricPreview?.()
         const result = await checked(await fetch(path + '/result', { headers, signal: input.signal, cache: 'no-store', credentials: 'omit' }))
         const blob = await result.blob()
         if (blob.type !== 'image/png' || blob.size > 50 * 1024 * 1024) throw new Error('ENGINE_FAILED')

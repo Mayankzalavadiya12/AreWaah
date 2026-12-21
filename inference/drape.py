@@ -6,10 +6,10 @@ from PIL import Image
 
 def drape_area(analysis, labels, clothing):
     """Allow a longer hem below the hips, including gaps between the legs."""
-    from .vision import upper_crop
+    from .vision import visible_saree_only
     if labels is None:
         raise ValueError("MASK_UNCERTAIN")
-    if upper_crop(analysis):
+    if visible_saree_only(analysis):
         return clothing
     h, w = clothing.shape
     hips = analysis.pose[[23, 24]]
@@ -73,3 +73,36 @@ def fit_drape(aligned, area, clothing, generated_labels, generated):
     # Restrict sharpening to the generated textile, never the portrait.
     pixels = cv2.addWeighted(pixels, 1.32, cv2.GaussianBlur(pixels, (0, 0), 1.1), -.32, 0)
     return Image.fromarray(pixels), actual
+
+
+def fabric_preview(person, fabric, analysis, area, clothing):
+    """Retain the photographed silhouette and lighting when generation drifts."""
+    source = np.asarray(person)
+    scores = analysis.confidence
+    mask = area & clothing & (scores[4] > .5)
+    mask &= np.maximum(scores[2], scores[5]) < .22
+    if mask.mean() < .02:
+        raise ValueError("MASK_UNCERTAIN")
+    x, y, w, h = cv2.boundingRect(mask.astype(np.uint8))
+    region = mask[y:y+h, x:x+w]
+    gray = cv2.cvtColor(source[y:y+h, x:x+w], cv2.COLOR_RGB2GRAY).astype(np.float32)
+    # Normalized convolution prevents bright backgrounds bleeding into folds.
+    weight = region.astype(np.float32)
+    def smooth(radius):
+        blur = lambda a: cv2.GaussianBlur(a, (0, 0), radius)
+        return blur(gray * weight) / np.maximum(blur(weight), .001)
+
+    detail = smooth(max(1., w / 320))
+    broad = smooth(max(3., w / 40))
+    mid = np.median(broad[region])
+    light = np.clip(((broad + 18) / (mid + 18)) ** .55, .5, 1.32)
+    light *= np.clip((detail + 24) / (broad + 24), .78, 1.18)
+    # Bend the weave along local changes in the original fabric's shading.
+    dy, dx = np.gradient(broad)
+    v, u = np.indices((h, w), dtype=np.float32)
+    u = (u + w * .014 * np.tanh(dx)) * ((fabric.width - 1) / w)
+    v = (v + h * .008 * np.tanh(dy)) * ((fabric.height - 1) / h)
+    sample = cv2.remap(np.asarray(fabric), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101)
+    result = source.copy()
+    result[y:y+h, x:x+w][region] = np.clip(sample[region] * light[region, None], 0, 255).astype(np.uint8)
+    return Image.fromarray(result), mask

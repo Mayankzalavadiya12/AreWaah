@@ -195,7 +195,7 @@ class FaceLockedCandidateRenderer:
         return output.getvalue(), self._signature(person, editable)
 
     def render(self, person: Image.Image, garment: Image.Image, category: str,
-               confirmation: str = "", quality="quality", report=None) -> bytes:
+               confirmation: str = "", quality="quality", report=None, *, fabric=None) -> bytes:
         saree = category == "saree"
         model_category = "one-pieces" if saree else category
         if model_category not in self.categories:
@@ -239,8 +239,18 @@ class FaceLockedCandidateRenderer:
                         editable = fitted
                     break
                 except ValueError as exc:
-                    if str(exc) not in ("MASK_UNCERTAIN", "ALIGNMENT_FAILED") or not saree or not local or retry:
+                    if str(exc) not in ("MASK_UNCERTAIN", "ALIGNMENT_FAILED") or not saree or not local:
                         raise
+                    import logging
+                    logging.getLogger("uvicorn.error").info("Saree candidate %d rejected: %s", retry + 1, exc)
+                    if retry:
+                        if fabric is None:
+                            raise
+                        from .drape import fabric_preview
+                        aligned, editable = fabric_preview(person, fabric, analysis, editable, clothing)
+                        if report:
+                            report(97, fabric_preview=True)
+                        break
                     del candidate
                     del generated
             if report:
