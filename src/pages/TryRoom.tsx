@@ -1,18 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { merchantHeaders } from '../services/activity'
 import { useApp } from '../context/AppContext'
 import { ImagePicker, useSelectedImage } from '../components/ImagePicker'
 import { Notice, PageHeading } from '../components/Layout'
 import { Icon } from '../components/Icon'
-import { categories, garmentTypes, isCategory, stylesByType, type GarmentCategory, type GarmentType, type PublicTrial } from '../models/catalog'
+import { isCategory, type GarmentCategory, type GarmentType, type PublicTrial } from '../models/catalog'
+import { outfitReference, shades, fabricStyles, fabricCategory } from '../utils/outfit'
 import { styleLabels } from '../models/styleLabels'
 import { firebaseReady } from '../services/firebase'
 import { displayImageUrl, getPublicContact, getPublicTrial } from '../services/catalog'
-import { generatePreview, getCapabilities, type Capabilities } from '../services/tryOn'
+import { generatePreview, suggestCategory, localShop, reviewMask, getCapabilities, type Capabilities } from '../services/tryOn'
 
 export function TryRoom() {
   const { slug } = useParams()
-  const { t } = useApp()
+  return <TrialSession key={slug} slug={slug} />
+}
+
+function TrialSession({ slug }: { slug?: string }) {
+  const { t, user } = useApp()
   const [trial, setTrial] = useState<PublicTrial | null>(null)
   const [loading, setLoading] = useState(Boolean(slug))
   const [garment, setGarment] = useSelectedImage()
@@ -24,12 +30,33 @@ export function TryRoom() {
   const [sleeve, setSleeve] = useState('short')
   const [type, setType] = useState<GarmentType>('ready-made')
   const [style, setStyle] = useState('Standard')
-  const [category, setCategory] = useState<GarmentCategory | ''>('')
+  const [category, setCategory] = useState<GarmentCategory | ''>('tops')
+  const [quality, setQuality] = useState<'fast' | 'quality'>('fast')
+  const [progress, setProgress] = useState(0)
+  const [blouseShade, setBlouseShade] = useState(shades[2])
+  const [shade, setShade] = useState(shades[0])
+  const [reference, setReference] = useSelectedImage()
+  const [suggestion, setSuggestion] = useState('')
+  const [detecting, setDetecting] = useState(false)
+  const detection = useRef<AbortController | null>(null)
+  useEffect(() => () => detection.current?.abort(), [])
+  useEffect(() => {
+    let active = true
+    setReference(null)
+    if (slug || !category || (type === 'ready-made' && garment)) return
+    void outfitReference({ type, category, style, shade, blouseShade, neckline, sleeve, garment: garment?.blob,
+      blouse: blouse?.blob, pallu: pallu?.blob }).then(blob => {
+      if (active) setReference({ blob, preview: URL.createObjectURL(blob) })
+    }).catch(() => { if (active) setError(t('imageError')) })
+    return () => { active = false }
+  }, [slug, category, type, style, shade, blouseShade, neckline, sleeve, garment, blouse, pallu, setReference, t])
   const [capabilities, setCapabilities] = useState<Capabilities>({ enabled: false, categories: [] })
   const controller = useRef<AbortController | null>(null)
   const [consent, setConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [mask, setMask] = useState<{ token: string; confirmation: string; url: string } | null>(null)
+  useEffect(() => () => { if (mask) URL.revokeObjectURL(mask.url) }, [mask])
   const [result, setResult] = useState('')
   const [view, setView] = useState<'before' | 'after'>('after')
   useEffect(() => {
@@ -42,6 +69,17 @@ export function TryRoom() {
     let active = true
     setTrial(null); setContact(null)
     setLoading(Boolean(slug))
+    if (localShop && slug && /^local-[a-f0-9]{40}$/.test(slug)) {
+      const url = localShop + '/' + slug
+      void fetch(url, { cache: 'no-store' }).then(async response => {
+        if (!response.ok) return
+        const { title, shopName } = await response.json()
+        if (!active) return
+        setCategory('tops')
+        setTrial({ title, shopName, imageUrl: url + '/image', active: true, styles: ['Standard'], type: 'ready-made', category: 'tops' })
+      }).catch(() => {}).finally(() => { if (active) setLoading(false) })
+      return () => { active = false }
+    }
     if (!slug || !firebaseReady) { setLoading(false); return }
     void getPublicContact(slug).then(phone => { if (active) setContact(phone) })
     void getPublicTrial(slug).then(data => {
@@ -49,18 +87,48 @@ export function TryRoom() {
     }).catch(() => { /* An inaccessible link remains unavailable. */ }).finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [slug])
-  function resetResult() { setResult(''); setError('') }
+  function resetResult() { setMask(null); setResult(''); setError('') }
+  function choose(value: GarmentType, target: GarmentCategory) {
+    detection.current?.abort()
+    setDetecting(false)
+    setSuggestion('')
+    setType(value)
+    setCategory(target)
+    setStyle(value === 'fabric' ? fabricStyles[0] : value === 'saree' ? 'Classic Nivi' : 'Standard')
+    setNeckline('round')
+    resetResult()
+  }
+  async function detect(blob: Blob) {
+    detection.current?.abort()
+    const abort = new AbortController()
+    detection.current = abort
+    setDetecting(true)
+    try {
+      const match = await suggestCategory(blob, abort.signal)
+      if (abort.signal.aborted) return
+      if (match) setCategory(match)
+      setSuggestion(t(match ? 'autoHint' : 'manualHint'))
+    } catch { if (!abort.signal.aborted) setSuggestion(t('manualHint')) }
+    finally { if (!abort.signal.aborted) setDetecting(false) }
+  }
   async function generate() {
-    if (!person || (!slug && !garment) || !consent || !capabilities.enabled || !firebaseReady || !category) return
-    setBusy(true); resetResult()
+    if (!person || !ready || busy || !category) return
+    setProgress(0); setBusy(true); setResult(''); setError('')
     const abort = new AbortController()
     controller.current = abort
     try {
-      const image = await generatePreview({ person: person.blob, garment: slug ? undefined : garment?.blob, slug, type, style, category, neckline, sleeve, pallu: pallu?.blob, blouse: blouse?.blob, consent, signal: abort.signal })
+      if (!mask) {
+        const preview = await reviewMask(person.blob, consent, abort.signal, category)
+        if (abort.signal.aborted) URL.revokeObjectURL(preview.url)
+        else setMask(preview)
+        return
+      }
+      const image = await generatePreview({ merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: mask.token, confirmation: mask.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
       if (abort.signal.aborted) URL.revokeObjectURL(image)
-      else { setResult(image); setView('after') }
+      else { setMask(null); setResult(image); setView('after') }
     } catch (e) {
       if (!abort.signal.aborted) {
+        setMask(null)
         const code = e instanceof Error ? e.message : ''
         setError(code === 'QUOTA_EXHAUSTED' || code === 'ENGINE_BUSY' ? t('quotaError') :
           code === 'LINK_REVOKED' ? t('missingText') :
@@ -73,66 +141,100 @@ export function TryRoom() {
   }
   if (loading) return <div className="content-wrap"><Notice>{t('linkLoading')}</Notice></div>
   if (slug && !trial) return <div className="content-wrap narrow"><PageHeading title={t('missing')} description={t('missingText')} /><Link to="/" className="button button-outline">{t('back')}</Link></div>
-  const styles = trial?.styles || stylesByType[type]
-  const supported = capabilities.enabled && type === 'ready-made' && isCategory(category) && capabilities.categories.includes(category)
-  const ready = Boolean(person && (slug ? trial : garment) && consent && firebaseReady && supported)
+  const source = type === 'ready-made' && garment ? garment : reference
+  const supported = capabilities.enabled && (!trial || (type === 'ready-made' && style === 'Standard')) && isCategory(category) && capabilities.categories.includes(category)
+  const ready = Boolean(person && (slug ? trial : source) && consent && supported && !detecting)
+  const choices = [
+    ['ready-made', 'tops', 'tops'], ['ready-made', 'one-pieces', 'dress'],
+    ['saree', 'one-pieces', 'sareeSet'], ['fabric', 'tops', 'fabric'], ['ready-made', 'bottoms', 'bottoms']
+  ] as const
   return <div className="content-wrap">
     <PageHeading eyebrow={t('tagline')} title={trial?.title || t('tryTitle')} description={trial ? trial.shopName : t('tryDesc')} />
+    {localShop && !slug && <Link className="inline-link" to="/local-shop">{t('localShop')}</Link>}
+    {slug?.startsWith('local-') && <Notice>{t('localHint')}</Notice>}
     <fieldset className="workspace-grid workspace-fieldset" disabled={busy}>
       <section className="panel">
         <div className="panel-head"><span className="panel-step-badge">01 · {t('step1')}</span></div>
-        {trial ? <div className="image-picker"><h3>{t('garment')}</h3><div className="upload-zone has-image"><img src={displayImageUrl(trial.imageUrl)} alt={trial.title} /></div></div> :
-          <ImagePicker label={t('garment')} image={garment} onChange={v => { setGarment(v); resetResult() }} />}
-        {trial && <div className="inline-actions">
-          {trial.palluImageUrl && <img className="reference-thumb" src={displayImageUrl(trial.palluImageUrl)} alt={t('pallu')} />}
-          {trial.blouseImageUrl && <img className="reference-thumb" src={displayImageUrl(trial.blouseImageUrl)} alt={t('blouse')} />}
-        </div>}
-        {!trial && <label className="field">{t('garmentType')}
-          <select value={type} onChange={e => { const value = e.target.value as GarmentType; setType(value); setStyle(stylesByType[value][0]); resetResult() }}>
-            {garmentTypes.map(v => <option key={v} value={v}>{t(v === 'ready-made' ? 'ready' : v)}</option>)}
-          </select>
-        </label>}
-        {type === 'ready-made' && !slug && <label className="field">{t('category')}
-          <select value={category} onChange={e => { setCategory(isCategory(e.target.value) ? e.target.value : ''); resetResult() }}>
-            <option value="">{t('selectCategory')}</option>
-            {categories.map(c => <option key={c} value={c}>{t(c === 'one-pieces' ? 'onePieces' : c)}</option>)}
-          </select>
-        </label>}
-        <label className="field">{t('style')}
-          <select value={style} onChange={e => { setStyle(e.target.value); resetResult() }}>
-            {styles.map(v => <option key={v} value={v}>{styleLabels[v] ? t(styleLabels[v]) : v}</option>)}
-          </select>
-        </label>
-        {type === 'saree' && !slug && <><ImagePicker label={t('pallu')} image={pallu} onChange={setPallu} />
-          <ImagePicker label={t('blouse')} image={blouse} onChange={setBlouse} /></>}
-        {(type === 'saree' || type === 'fabric') && <>
+        {trial ? <div className="image-picker"><h3>{t('garment')}</h3><div className="upload-zone has-image"><img src={localShop && slug?.startsWith('local-') ? trial.imageUrl : displayImageUrl(trial.imageUrl)} alt={trial.title} /></div></div> :
+          <>
+            <div className="outfit-options" aria-label={t('garmentType')}>
+              {choices.map(([kind, target, label]) => <button type="button" key={label}
+                aria-pressed={type === kind && (kind !== 'ready-made' || category === target)}
+                onClick={() => choose(kind, target)}>{t(label)}</button>)}
+            </div>
+            <p className="muted">{t(type === 'ready-made' ? 'optionalHint' : 'swatchHint')}</p>
+            <ImagePicker label={t(type === 'ready-made' ? 'garment' : type)} image={garment} onChange={v => {
+              detection.current?.abort(); setDetecting(false); setSuggestion('')
+              setGarment(v); resetResult()
+              if (v && type === 'ready-made' && localShop) void detect(v.blob)
+            }} />
+            {(detecting || suggestion) && <p role="status">{detecting ? t('detecting') : suggestion}</p>}
+            {type !== 'ready-made' && <label className="field">{t('style')}
+              <select value={style} onChange={e => {
+                setStyle(e.target.value)
+                if (type === 'fabric') setCategory(fabricCategory(e.target.value))
+                resetResult()
+              }}>
+                {(type === 'fabric' ? fabricStyles : ['Classic Nivi', 'Gujarati seedha pallu']).map(v =>
+                  <option key={v} value={v}>{t(styleLabels[v])}</option>)}
+              </select>
+            </label>}
+          </>}
+        {type === 'saree' && !slug && <><ImagePicker label={t('pallu')} image={pallu} onChange={v => { setPallu(v); resetResult() }} />
+          <ImagePicker label={t('blouse')} image={blouse} onChange={v => { setBlouse(v); resetResult() }} /></>}
+        {!trial && (type === 'saree' || type === 'fabric' || (!garment && category !== 'bottoms')) && <>
           <label className="field">{t('neckline')}<select value={neckline} onChange={e => { setNeckline(e.target.value); resetResult() }}>
-            {(type === 'saree' ? ['round', 'vNeck', 'boat', 'high'] : ['round', 'vNeck', 'formal', 'mandarin']).map(v => <option key={v} value={v}>{t(v as 'round' | 'vNeck' | 'boat' | 'high' | 'formal' | 'mandarin')}</option>)}
+            {(['round', 'vNeck', 'boat', 'high']).map(v => <option key={v} value={v}>{t(v as 'round' | 'vNeck' | 'boat' | 'high' | 'formal' | 'mandarin')}</option>)}
           </select></label>
           <label className="field">{t('sleeve')}<select value={sleeve} onChange={e => { setSleeve(e.target.value); resetResult() }}>
             {(['short', 'half', 'full'] as const).map(v => <option key={v} value={v}>{t(v)}</option>)}
           </select></label>
         </>}
+        {!trial && reference && <div className="outfit-reference">
+          <img src={reference.preview} alt={t('designRef')} />
+          <div><strong>{t(garment ? 'designRef' : 'sampleRef')}</strong>
+            <p>{t('refHint')}</p>
+            {!garment && <div className="shade-list">{shades.map(color =>
+              <button type="button" key={color} aria-label={color} aria-pressed={shade === color}
+                style={{backgroundColor: color}} onClick={() => { setShade(color); resetResult() }} />)}</div>}
+            {type === 'saree' && !blouse && <>
+              <strong>{t('blouseColour')}</strong>
+              <div className="shade-list">{shades.map(color =>
+                <button type="button" key={color} aria-label={t('blouseColour') + ' ' + color} aria-pressed={blouseShade === color}
+                  style={{backgroundColor: color}} onClick={() => { setBlouseShade(color); resetResult() }} />)}</div>
+            </>}
+          </div>
+        </div>}
       </section>
       <section className="panel">
         <div className="panel-head"><span className="panel-step-badge">02 · {t('step2')}</span></div>
-        <ImagePicker label={t('person')} image={person} camera onChange={v => { setPerson(v); resetResult() }} />
+        <ImagePicker label={t('person')} image={person} camera onChange={v => { setPerson(v); setConsent(false); resetResult() }} />
         <p className="muted">{t('personHint')}</p>
-        <label className="check-field"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} />{t('consent')}</label>
+        <div className="outfit-options mode-picker">
+          {(['fast', 'quality'] as const).map(v => <button key={v} type="button" aria-pressed={quality === v}
+            onClick={() => setQuality(v)}>{t(v)}<small>{v === 'fast' ? '7' : '20'} {t('steps')}</small></button>)}
+        </div>
+        <label className="check-field"><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); resetResult() }} />{t('consent')}</label>
         <Link className="inline-link" to="/privacy">{t('photoPrivacy')}</Link>
-        {(!capabilities.enabled || !firebaseReady) && <Notice>{t('unavailable')}</Notice>}
-        {capabilities.enabled && !supported && <Notice>{t('unsupportedStyle')}</Notice>}
+        {!capabilities.enabled && <Notice>{t('unavailable')}</Notice>}
+        {capabilities.enabled && (type !== 'ready-made' || category) && !supported && <Notice>{t('unsupportedStyle')}</Notice>}
+        {mask && <div aria-live="polite">
+          <img className="result-image" src={mask.url} alt={t('maskHint')} />
+          <p>{t('maskHint')}</p>
+          <button type="button" className="button button-outline" onClick={resetResult}>{t('cancel')}</button>
+        </div>}
         {error && <Notice tone="error">{error}</Notice>}
         <button type="button" className="button button-primary full-width" disabled={!ready || busy} onClick={() => void generate()}>
           {busy && <span className="spinner" aria-hidden="true" />}
-          {busy ? t('loading') : t('generate')} {!busy && <Icon name="arrow" />}
+          {busy ? (mask ? t('rendering') + ' · ' + progress + '%' : t('loading')) : mask ? t('confirmMask') : t('checkMask')} {!busy && <Icon name="arrow" />}
         </button>
       </section>
     </fieldset>
     {busy && <div className="generating-card" role="status" aria-live="polite">
-      <strong>{t('loading')}</strong>
+      <strong>{mask ? t('rendering') + ' · ' + progress + '%' : t('loading')}</strong>
       <p className="muted">{t('visual')}</p>
-      <div className="shimmer-bar" />
+      {mask ? <progress className="render-progress" max={100} value={progress} /> : <div className="shimmer-bar" />}
+      <button type="button" className="button button-outline" onClick={() => controller.current?.abort()}>{t('cancel')}</button>
     </div>}
     {contact && trial && slug && <div className="inline-actions inquiry">
       <a className="button button-outline" target="_blank" rel="noreferrer"

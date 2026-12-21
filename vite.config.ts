@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 export default defineConfig({
+  server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/inference/**', '**/.tools/**', '**/*service-account*.json', '**/*serviceAccount*.json'] } },
   plugins: [react()],
   build: {
     rollupOptions: {

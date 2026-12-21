@@ -16,31 +16,38 @@ class Analysis:
     confidence: np.ndarray
 
 
-def propose_tops_masks(analysis: Analysis, size: tuple[int, int]):
+def usable_face(a: Analysis) -> bool:
+    """Use facial landmarks only if they provide a reliable alignment anchor."""
+    face = a.face
+    if (face.ndim != 2 or face.shape[0] < 468 or face.shape[1] != 2 or
+            not np.isfinite(face).all() or np.any(face < 0) or np.any(face > 1)):
+        return False
+    fw, fh = np.ptp(face, axis=0)
+    left, right, nose = face[[33, 263, 1], 0]
+    span = abs(right - left)
+    return (.055 <= fw <= .55 and .055 <= fh <= .55 and span >= fw * .35
+            and abs(nose - (left + right) / 2) <= span * .18
+            and face[:, 1].max() < a.pose[[11, 12], 1].min())
+
+
+def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, category="tops"):
     """Propose a narrow torso edit region. Reject missing or ambiguous evidence."""
     width, height = size
     face, pose, vis, scores = analysis.face, analysis.pose, analysis.visibility, analysis.confidence
-    if (face.ndim != 2 or face.shape[0] < 468 or pose.shape != (33, 2) or
-            vis.shape != (33,) or scores.shape != (6, height, width) or
-            not all(np.isfinite(a).all() for a in (face, pose, vis, scores)) or
-            np.any(face < 0) or np.any(face > 1) or
-            np.any(pose[[11, 12, 23, 24]] < 0) or np.any(pose[[11, 12, 23, 24]] > 1)):
+    if (pose.shape != (33, 2) or vis.shape != (33,) or scores.shape != (6, height, width)
+            or not all(np.isfinite(a).all() for a in (pose, vis, scores))
+            or np.any(pose[[11, 12, 23, 24]] < 0) or np.any(pose[[11, 12, 23, 24]] > 1)):
         raise ValueError("MASK_UNCERTAIN")
-    low, high = face.min(axis=0), face.max(axis=0)
-    fw, fh = high - low
-    if fw < .055 or fh < .055 or fw > .55 or fh > .55:
-        raise ValueError("MASK_UNCERTAIN")
-    # Eyes and nose must be consistent with a near-frontal face.
-    eye_a, eye_b, nose = face[33], face[263], face[1]
-    eye_span = abs(eye_b[0] - eye_a[0])
-    if eye_span < fw * .35 or abs(nose[0] - (eye_a[0] + eye_b[0]) / 2) > eye_span * .18:
-        raise ValueError("MASK_UNCERTAIN")
+    anchored = usable_face(analysis)
+    if anchored:
+        low, high = face.min(axis=0), face.max(axis=0)
+        fw, fh = high - low
     if np.any(vis[[11, 12, 23, 24]] < .8):
         raise ValueError("MASK_UNCERTAIN")
     ls, rs, lh, rh = pose[[11, 12, 23, 24]]
     shoulder_y = min(ls[1], rs[1])
     hip_y = max(lh[1], rh[1])
-    if shoulder_y <= high[1] or hip_y - shoulder_y < .12 or abs(ls[0] - rs[0]) < fw * .7:
+    if hip_y - shoulder_y < .12 or abs(ls[0] - rs[0]) < (fw * .7 if anchored else .10):
         raise ValueError("MASK_UNCERTAIN")
     # The polygon excludes arms and the head. Segmentation further restricts
     # edits to high-confidence clothing, away from uncertain class boundaries.
@@ -76,13 +83,69 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int]):
             radius = hand_radius if (x, y) in hand else arm_radius
             draw.ellipse((x-radius, y-radius, x+radius, y+radius), fill=1)
     editable &= ~np.asarray(exclusion, dtype=bool)
-    # Protect an expanded head rectangle even when segmentation mislabels it.
-    x0 = max(0, int((low[0] - fw * .45) * width))
-    x1 = min(width, int((high[0] + fw * .45) * width) + 1)
-    y0 = max(0, int((low[1] - fh * .8) * height))
-    y1 = min(height, int((high[1] + fh * .5) * height) + 1)
-    editable[y0:y1, x0:x1] = False
-    if editable.sum() < width * height * .01 or editable.sum() > width * height * .35:
+    if labels is not None:
+        # Expand beyond the torso only where both independent segmenters
+        # agree on clothing. Exclude uncertain hands, hair and neck edges.
+        if labels.shape != clothes.shape:
+            raise ValueError("MASK_UNCERTAIN")
+        if category not in ("tops", "bottoms", "one-pieces"):
+            raise ValueError("UNSUPPORTED_STYLE")
+        top = np.isin(labels, {"tops": [3, 4], "bottoms": [5, 6],
+                               "one-pieces": [3, 4, 5, 6, 7]}[category])
+        if category != "bottoms" and (top & editable).sum() < max(1, editable.sum() * .6):
+            raise ValueError("MASK_UNCERTAIN")
+        height_limit = min(height, int((hip_y + .12) * height))
+        # Recover the shirt border lost to conservative erosion without
+        # admitting pixels classified as face, hair, skin or accessories.
+        near_top = cv2.dilate(top.astype(np.uint8), kernel).astype(bool)
+        skin_or_hair = np.max(scores[[1, 2, 3, 5]], axis=0) > .3
+        editable = near_top & (scores[4] > .22) & ~skin_or_hair
+        if category != "tops":
+            if np.any(vis[[25, 26]] < .55):
+                raise ValueError("MASK_UNCERTAIN")
+            height_limit = height
+        editable[height_limit:] = False
+        if anchored:
+            editable[:int((high[1] - fh * .15) * height)] = False
+        # Keep only contiguous shirt regions anchored to the torso.
+        _, components = cv2.connectedComponents(editable.astype(np.uint8))
+        anchors = components[np.asarray(polygon, dtype=bool) & editable]
+        if category != "tops":
+            lower = np.zeros_like(editable)
+            center = int((lh[0] + rh[0]) * .5 * width)
+            radius = int(shoulder_span * .7)
+            lower[int((hip_y - .06) * height):int((hip_y + .18) * height),
+                  max(0, center-radius):center+radius] = True
+            if (lower & editable).sum() < .005 * height * width:
+                raise ValueError("MASK_UNCERTAIN")
+            anchors = np.concatenate([anchors, components[lower & editable]])
+        editable &= np.isin(components, np.unique(anchors))
+    if not anchored:
+        # Without a dependable face, lock the entire frame through both
+        # shoulders, with an extra neck margin scaled to the torso.
+        cutoff = max(ls[1], rs[1]) + .08 * (hip_y - shoulder_y)
+        editable[:int(np.ceil(cutoff * height))] = False
+        if labels is not None:
+            editable[np.isin(labels, [1, 2, 9, 11, 13])] = False
+        head = (scores[1] > .12) | (scores[3] > .12)
+        editable[cv2.dilate(head.astype(np.uint8), kernel, iterations=3) != 0] = False
+    else:
+        # Protect an expanded head rectangle even when segmentation mislabels it.
+        x0 = max(0, int((low[0] - fw * .45) * width))
+        x1 = min(width, int((high[0] + fw * .45) * width) + 1)
+        y0 = max(0, int((low[1] - fh * .8) * height))
+        y1 = min(height, int((high[1] + fh * (.15 if labels is not None else .5)) * height) + 1)
+        if labels is None:
+            editable[y0:y1, x0:x1] = False
+        else:
+            outline = cv2.convexHull((face * [width, height]).astype(np.int32))
+            face_mask = np.zeros_like(labels, dtype=np.uint8)
+            cv2.fillConvexPoly(face_mask, outline, 1)
+            guard = max(3, int(fw * width * .09))
+            face_mask = cv2.dilate(face_mask, cv2.getStructuringElement(
+                cv2.MORPH_ELLIPSE, (2 * guard + 1, 2 * guard + 1)))
+            editable[(face_mask != 0) | np.isin(labels, [1, 2, 9, 11, 13])] = False
+    if editable.sum() < width * height * .01 or editable.sum() > width * height * (.35 if category == "tops" else .65):
         raise ValueError("MASK_UNCERTAIN")
     # Every pixel outside the proposed garment region remains unchanged.
     return editable, ~editable
@@ -90,17 +153,18 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int]):
 
 def validate_alignment(original: Analysis, candidate: Analysis):
     """Compare normalized geometry only. No facial identity embeddings are used."""
-    indices = [0, 11, 12, 13, 14, 23, 24, 25, 26]
+    anchored = usable_face(original) and candidate.face.shape[0] >= 468
+    indices = [0, 11, 12, 13, 14, 23, 24, 25, 26] if anchored else [11, 12, 23, 24, 13, 14, 25, 26]
     visible = (original.visibility[indices] >= .8) & (candidate.visibility[indices] >= .8)
-    if not visible[0:3].all() or visible.sum() < 5:
+    if not visible[:3 if anchored else 4].all() or visible.sum() < 5:
         raise ValueError("ALIGNMENT_FAILED")
     delta = np.linalg.norm(original.pose[indices][visible] - candidate.pose[indices][visible], axis=1)
     if not np.isfinite(delta).all() or np.max(delta) > .035:
         raise ValueError("ALIGNMENT_FAILED")
     # Face geometry is a positioning check, not an identity check.
     anchors = [1, 33, 263, 152]
-    if original.face.shape[0] < 468 or candidate.face.shape[0] < 468:
-        raise ValueError("ALIGNMENT_FAILED")
+    if not anchored:
+        return
     face_delta = np.linalg.norm(original.face[anchors] - candidate.face[anchors], axis=1)
     if not np.isfinite(face_delta).all() or np.max(face_delta) > .025:
         raise ValueError("ALIGNMENT_FAILED")
@@ -145,7 +209,7 @@ class MediaPipeAnalyzer:
         frame = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=np.asarray(small).copy())
         faces = self.face.detect(frame).face_landmarks
         poses = self.pose.detect(frame).pose_landmarks
-        if len(faces) != 1 or len(poses) != 1:
+        if len(faces) > 1 or len(poses) != 1:
             raise ValueError("MASK_UNCERTAIN")
         result = self.segment.segment(frame)
         if len(result.confidence_masks or []) != 6:
@@ -156,7 +220,7 @@ class MediaPipeAnalyzer:
             resized = Image.fromarray(array.astype(np.float32)).resize(image.size, Image.Resampling.BILINEAR)
             masks.append(np.asarray(resized))
         return Analysis(
-            np.array([(p.x, p.y) for p in faces[0]]),
+            np.array([(p.x, p.y) for p in faces[0]]) if faces else np.empty((0, 2)),
             np.array([(p.x, p.y) for p in poses[0]]),
             np.array([p.visibility if p.visibility is not None else 0 for p in poses[0]]),
             np.stack(masks),

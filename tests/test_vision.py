@@ -49,3 +49,23 @@ def test_alignment_rejects_shifted_candidate():
     candidate.face[1, 0] += .06
     with pytest.raises(ValueError, match="ALIGNMENT_FAILED"):
         validate_alignment(original, candidate)
+
+
+def test_blurred_face_locks_entire_head_and_uses_body_alignment():
+    original, candidate = example(), example()
+    original.face = np.empty((0, 2))
+    original.visibility[0] = 0
+    candidate.pose[0] += .2
+    validate_alignment(original, candidate)
+    labels = np.zeros((256, 256), dtype=int)
+    labels[70:185, 55:200] = 3
+    labels[110:130, 110:130] = 2
+    edit, protected = propose_tops_masks(original, (256, 256), labels)
+    assert edit.any() and protected[:97].all()
+    assert protected[110:130, 110:130].all()
+    candidate.pose[23, 0] += .08
+    with pytest.raises(ValueError, match='ALIGNMENT_FAILED'):
+        validate_alignment(original, candidate)
+    original.visibility[12] = .1
+    with pytest.raises(ValueError, match='MASK_UNCERTAIN'):
+        propose_tops_masks(original, (256, 256), labels)

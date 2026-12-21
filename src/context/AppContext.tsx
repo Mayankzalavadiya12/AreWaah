@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { readActivity } from '../services/activity'
 import { onIdTokenChanged, type User } from 'firebase/auth'
 import { firebaseReady, firebaseServices } from '../services/firebase'
 import { type Language, type MessageKey } from '../locales/messages'
@@ -35,11 +36,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let active = true
     const unsubscribe = onIdTokenChanged(firebaseServices().auth, async current => {
       if (!active) return
+      if (current) void readActivity(current).catch(() => {})
       setUser(current)
       setMerchant(false)
       try {
         const token = current ? await current.getIdTokenResult() : null
-        if (active && token) setMerchant(token.claims.merchant === true)
+        if (active && token && firebaseServices().auth.currentUser === current) setMerchant(token.claims.merchant === true)
       } catch { /* Treat unavailable claims as unapproved. */ }
       if (active) setAuthLoading(false)
     }, () => { if (active) setAuthLoading(false) })

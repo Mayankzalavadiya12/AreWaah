@@ -10,6 +10,7 @@ function apiOrigin(): string {
   } catch { return '' }
 }
 const base = apiOrigin()
+export const localShop = import.meta.env.DEV && base === 'http://127.0.0.1:8000' ? base + '/v1/local-shop' : ''
 export interface Capabilities { enabled: boolean; categories: GarmentCategory[] }
 export async function getCapabilities(signal: AbortSignal): Promise<Capabilities> {
   const disabled = { enabled: false, categories: [] }
@@ -31,7 +32,45 @@ async function checked(response: Response): Promise<Response> {
   try { const data = await response.json(); if (errorCodes.has(data.detail)) code = data.detail } catch { /* Safe fallback. */ }
   throw new Error(code)
 }
+async function createSession(signal: AbortSignal): Promise<string> {
+  const response = await checked(await fetch(base + '/v1/session', {
+    method: 'POST', signal, credentials: 'omit'
+  }))
+  return (await response.json()).token
+}
+
+export async function suggestCategory(garment: Blob, signal: AbortSignal) {
+  if (!localShop) return
+  const body = new FormData()
+  body.set('garment', garment, 'garment.webp')
+  const res = await checked(await fetch(base + '/v1/category', { method: 'POST', signal, body, credentials: 'omit' }))
+  const data = await res.json()
+  return isCategory(data.category) ? data.category : undefined
+}
+
+export async function reviewMask(person: Blob, consent: boolean, signal: AbortSignal, category: GarmentCategory) {
+  if (!base || !consent) throw new Error('PROVIDER_NOT_CONFIGURED')
+  const token = await createSession(signal)
+  const form = new FormData()
+  form.set('category', category)
+  form.set('person', person, 'person.png')
+  form.set('consent', 'true')
+  const response = await checked(await fetch(base + '/v1/mask', {
+    method: 'POST', signal, body: form, credentials: 'omit', headers: { 'X-Session-Token': token }
+  }))
+  const blob = await response.blob()
+  if (blob.type !== 'image/png' || !blob.size) throw new Error('ENGINE_FAILED')
+  const confirmation = response.headers.get('X-Mask-Confirmation')
+  if (!confirmation) throw new Error('MASK_UNCERTAIN')
+  return { token, confirmation, url: URL.createObjectURL(blob) }
+}
+
 export async function generatePreview(input: {
+  merchantAuth?: Record<string, string>
+  quality?: 'fast' | 'quality'
+  onProgress?: (value: number) => void
+  sessionToken?: string
+  confirmation?: string
   person: Blob
   garment?: Blob
   slug?: string
@@ -46,11 +85,10 @@ export async function generatePreview(input: {
   signal: AbortSignal
 }): Promise<string> {
   if (!base || !input.consent || (!input.garment && !input.slug)) throw new Error('PROVIDER_NOT_CONFIGURED')
-  const sessionResponse = await checked(await fetch(base + '/v1/session', {
-    method: 'POST', signal: input.signal, credentials: 'omit'
-  }))
-  const session: { token: string } = await sessionResponse.json()
+  const token = input.sessionToken || await createSession(input.signal)
   const form = new FormData()
+  form.set('quality', input.quality || 'quality')
+  if (input.confirmation) form.set('confirmation', input.confirmation)
   form.set('person', input.person, 'person.png')
   if (input.garment && !input.slug) form.set('garment', input.garment, 'garment.webp')
   if (input.slug) form.set('slug', input.slug)
@@ -64,7 +102,7 @@ export async function generatePreview(input: {
   form.set('request_id', crypto.randomUUID()); form.set('consent', 'true')
   const response = await checked(await fetch(base + '/v1/try-on', {
     method: 'POST', body: form, signal: input.signal, credentials: 'omit',
-    headers: { 'X-Session-Token': session.token }
+    headers: { ...input.merchantAuth, 'X-Session-Token': token }
   }))
   const job: { job_id: string; token: string } = await response.json()
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(job.job_id) || !/^[A-Za-z0-9_-]{20,100}$/.test(job.token)) throw new Error('ENGINE_FAILED')
@@ -74,7 +112,8 @@ export async function generatePreview(input: {
     const deadline = Date.now() + 130000
     while (Date.now() < deadline) {
       const statusResponse = await checked(await fetch(path, { headers, signal: input.signal, cache: 'no-store', credentials: 'omit' }))
-      const status: { state: string; error?: string } = await statusResponse.json()
+      const status: { state: string; error?: string; progress?: number } = await statusResponse.json()
+      if (typeof status.progress === 'number') input.onProgress?.(status.progress)
       if (status.state === 'failed') throw new Error(status.error || 'ENGINE_FAILED')
       if (status.state === 'complete') {
         const result = await checked(await fetch(path + '/result', { headers, signal: input.signal, cache: 'no-store', credentials: 'omit' }))

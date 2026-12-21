@@ -66,7 +66,7 @@ class LimitsMiddleware:
             size = -1
         if size < 0 or size > MAX_REQUEST:
             return await JSONResponse({"detail": "REQUEST_TOO_LARGE"}, 413)(scope, receive, send)
-        if scope["path"] == "/v1/try-on" and b"content-length" not in headers:
+        if scope["path"] in {"/v1/try-on", "/v1/mask"} and b"content-length" not in headers:
             return await JSONResponse({"detail": "LENGTH_REQUIRED"}, 411)(scope, receive, send)
         if self.slots.locked():
             return await JSONResponse({"detail": "ENGINE_BUSY"}, 429)(scope, receive, send)
@@ -114,6 +114,17 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             analyzer = MediaPipeAnalyzer(Path(vision_dir))
             renderer = FaceLockedCandidateRenderer(provider, analyzer)
     origins = origins or {"http://127.0.0.1:5173", "http://localhost:5173"}
+    if catalog is None and os.environ.get("AREWAAH_PUBLIC_CATALOG") == "true":
+        catalog = FirebaseCatalog("https://rbnliqvuydqpgbobfbhk.supabase.co")
+    activity = None
+    if os.getenv("AREWAAH_ACTIVITY_DB"):
+        from .activity import Activity
+        activity = Activity(os.environ["AREWAAH_ACTIVITY_DB"])
+    shop = None
+    if os.environ.get("AREWAAH_LOCAL_SHOP") == "true":
+        from .local_shop import LocalShop
+        shop = LocalShop(catalog)
+        catalog = shop
     store = store or JobStore()
     address_key = secrets.token_bytes(32)
 
@@ -123,8 +134,30 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             while True:
                 await asyncio.sleep(15)
                 store.prune()
+                if shop:
+                    shop.prune()
+        async def sync_activity():
+            import time
+            while True:
+                try:
+                    if time.monotonic() >= activity.next_scan:
+                        try:
+                            await asyncio.to_thread(activity.reconcile)
+                        except Exception:
+                            import logging
+                            logging.warning("Firebase account scan pending.")
+                    await asyncio.to_thread(activity.sync)
+                except Exception:
+                    import logging
+                    logging.warning("Merchant sync pending. Check Firestore credentials.")
+                await asyncio.sleep(30)
+        sync = asyncio.create_task(sync_activity()) if activity and activity.cloud else None
         task = asyncio.create_task(prune())
         yield
+        if sync:
+            sync.cancel()
+            with suppress(asyncio.CancelledError):
+                await sync
         task.cancel()
         with suppress(asyncio.CancelledError):
             await task
@@ -139,11 +172,15 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
 
     app = FastAPI(title="AreyWaah inference", lifespan=lifespan, docs_url=None,
                   redoc_url=None, openapi_url=None)
+    if activity:
+        activity.mount(app)
+    if shop:
+        shop.mount(app)
     app.add_middleware(LimitsMiddleware, origins=origins)
     app.add_middleware(CORSMiddleware, allow_origins=list(origins),
                        allow_methods=["GET", "POST", "DELETE"],
                        allow_headers=["Authorization", "Content-Type", "X-Session-Token"],
-                       allow_credentials=False)
+                       expose_headers=["X-Mask-Confirmation"], allow_credentials=False)
 
     @app.exception_handler(JobError)
     async def job_error(_request, exc):
@@ -182,14 +219,64 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             raise HTTPException(503, "PROVIDER_NOT_CONFIGURED")
         return {"token": store.session(address(request)), "expires_in": 900}
 
+    @app.post("/v1/category")
+    async def category_hint(request: Request):
+        if not shop or not hasattr(renderer, "suggest_category") or request.client.host != "127.0.0.1":
+            raise HTTPException(404, "UNAVAILABLE")
+        async with request.form(max_files=1, max_fields=0) as form:
+            file = form.get("garment")
+            if not isinstance(file, UploadFile):
+                raise HTTPException(422, "INVALID_PHOTO")
+            raw = await file.read(MAX_BYTES + 1)
+        try:
+            image = await asyncio.to_thread(decode_image, raw)
+            return {"category": await asyncio.to_thread(renderer.suggest_category, image)}
+        except ValueError:
+            raise HTTPException(422, "INVALID_PHOTO") from None
+
+    @app.post("/v1/mask")
+    async def preview_mask(request: Request):
+        if not hasattr(renderer, "preview_mask"):
+            raise HTTPException(503, "PROVIDER_NOT_CONFIGURED")
+        store.check_request(request.headers.get("x-session-token", ""), address(request))
+        async with request.form(max_files=1, max_fields=2, max_part_size=4096) as form:
+            if form.get("consent") != "true":
+                raise HTTPException(400, "CONSENT_REQUIRED")
+            category = form.get("category", "tops")
+            if category not in renderer.categories:
+                raise HTTPException(422, "UNSUPPORTED_STYLE")
+            photo = form.get("person")
+            if not isinstance(photo, UploadFile):
+                raise HTTPException(422, "INVALID_PHOTO")
+            raw = await photo.read(MAX_BYTES + 1)
+        try:
+            person = await asyncio.to_thread(decode_image, raw)
+            overlay, signature = await asyncio.to_thread(renderer.preview_mask, person, category)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc) if str(exc) in ERRORS else "MASK_UNCERTAIN") from None
+        confirmation = hmac.new(address_key, (request.headers["x-session-token"] + signature).encode(), hashlib.sha256)
+        return Response(overlay, media_type="image/png",
+                        headers={"X-Mask-Confirmation": signature + "." + confirmation.hexdigest()})
+
     @app.post("/v1/try-on", status_code=202)
     async def try_on(request: Request):
         if renderer is None:
             raise HTTPException(503, "PROVIDER_NOT_CONFIGURED")
         token = request.headers.get("x-session-token", "")
         store.check_request(token, address(request))
-        async with request.form(max_files=4, max_fields=8, max_part_size=4096) as form:
-            allowed = {"person", "garment", "type", "style", "category", "request_id", "consent", "slug", "neckline", "sleeve", "pallu", "blouse"}
+        async with request.form(max_files=4, max_fields=9, max_part_size=4096) as form:
+            confirmation = form.get("confirmation", "")
+            if hasattr(renderer, "preview_mask"):
+                if not isinstance(confirmation, str) or len(confirmation) != 129:
+                    raise HTTPException(422, "MASK_UNCERTAIN")
+                signature, _, proof = confirmation.partition(".")
+                expected = hmac.new(address_key, (token + signature).encode(), hashlib.sha256).hexdigest()
+                if not proof.isascii() or not hmac.compare_digest(proof, expected):
+                    raise HTTPException(422, "MASK_UNCERTAIN")
+            quality = form.get("quality", "quality")
+            if quality not in ("fast", "quality"):
+                raise HTTPException(400, "INVALID_REQUEST")
+            allowed = {"quality", "confirmation", "person", "garment", "type", "style", "category", "request_id", "consent", "slug", "neckline", "sleeve", "pallu", "blouse"}
             if set(form) - allowed or any(len(form.getlist(k)) != 1 for k in form):
                 raise HTTPException(400, "INVALID_REQUEST")
             try:
@@ -209,11 +296,19 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
                 raise HTTPException(400, "INVALID_REQUEST")
             person_data = await person_file.read(MAX_BYTES + 1)
             garment_data = await garment_file.read(MAX_BYTES + 1) if isinstance(garment_file, UploadFile) else None
+        owner = None
+        if activity and not meta.slug and request.headers.get("authorization"):
+            from .activity import identity
+            owner = (await asyncio.to_thread(identity, request))["sub"]
         if meta.slug:
             if catalog is None:
                 raise HTTPException(503, "CATALOG_NOT_CONFIGURED")
             try:
-                garment_data = await asyncio.to_thread(catalog.resolve, meta.slug, meta.type, meta.style, meta.category)
+                args = (meta.slug, meta.type, meta.style, meta.category)
+                if activity:
+                    garment_data, owner = await asyncio.to_thread(catalog.resolve_owned, *args)
+                else:
+                    garment_data = await asyncio.to_thread(catalog.resolve, *args)
             except ValueError as exc:
                 raise HTTPException(422, str(exc) if str(exc) in ERRORS else "INVALID_LINK") from None
             except Exception:
@@ -222,8 +317,15 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
             person, garment = decode_image(person_data), decode_image(garment_data or b"")
         except ValueError:
             raise HTTPException(422, "INVALID_PHOTO") from None
-        job_id, job_token = store.submit(token, address(request),
-            lambda: renderer.render(person, garment, meta.category))
+        def render(report):
+            report(3)
+            if hasattr(renderer, "preview_mask"):
+                return renderer.render(person, garment, meta.category, signature, quality, report)
+            return renderer.render(person, garment, meta.category)
+        def completed(job_id):
+            if activity and owner:
+                activity.record(owner, "image", job_id, meta.slug or "")
+        job_id, job_token = store.submit(token, address(request), render, tracked=True, on_success=completed)
         return {"job_id": job_id, "token": job_token, "state": "running"}
 
     @app.get("/v1/jobs/{job_id}")
@@ -242,7 +344,6 @@ def create_app(renderer: VerifiedRenderer | None = None, catalog=None,
     return app
 
 
-# No model is enabled by environment variables alone. A reviewed implementation
-# must explicitly supply a VerifiedRenderer when constructing the app.
+# Local rendering requires explicit provider configuration.
 app = create_app(origins=set(os.environ.get("AREWAAH_ALLOWED_ORIGINS",
     "http://127.0.0.1:5173,http://localhost:5173").split(",")))

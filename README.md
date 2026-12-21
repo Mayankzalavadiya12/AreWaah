@@ -1,11 +1,60 @@
 # AreWaah
-AreWaah
 
 AreyWaah is a mobile-first virtual trial-room pilot. Merchants can prepare
 catalog listings and share trial links. Customers can prepare a photo and select
-a style. Real AI generation is currently unavailable because no compatible
-local model runtime is provisioned. The app reports this honestly; it never
-returns a fake preview.
+a style. The Apple Silicon pilot runs FASHN VTON 1.5 on the Mac for ready-made tops.
+Public hosting still has no rendering service.
+
+## Run a fresh clone with local AI
+
+Use an Apple Silicon Mac with Metal support, Git, Node.js 22 with npm,
+Python 3.12 and several GB of free disk space. The tested machine has
+16 GB of unified memory. Run these commands in Terminal.
+
+```sh
+git clone https://github.com/Mayankzalavadiya12/AreWaah.git
+cd AreWaah
+npm ci
+./scripts/setup_apple.sh
+./Start-AreWaah.command
+```
+
+Setup downloads the Python packages, pinned FASHN source and model files.
+It creates a local API setting only when no `.env.local` exists. If you
+already have one, set `VITE_API_BASE_URL=http://127.0.0.1:8000` in it.
+Keep Terminal open. On subsequent runs use just `./Start-AreWaah.command`.
+Stop the servers it started with Ctrl+C. Keep ports 5173 and 8000 free.
+
+For UI development on other systems, run `npm ci` and `npm run dev`.
+That starts the frontend only. Local AI needs the separate backend and weights.
+
+**Optional cloud features.** Direct previews and the temporary showroom
+work without cloud credentials. For merchant login and the shared catalog,
+ask the project owner for the public Firebase Web and Supabase client values
+listed in `.env.example`. Add them to `.env.local` and restart Vite.
+Keep live writes disabled while developing. Use the emulators below for
+isolated catalog tests. Firestore activity sync needs separate authorized
+backend credentials as described in [Firebase setup](docs/FIREBASE.md).
+Never copy another developer's Google login or put admin secrets in Vite.
+
+## Local showroom on this Mac
+
+Double-click `Start-AreWaah.command` and keep the terminal open. Visit
+[Local showroom](http://127.0.0.1:5173/local-shop) to upload a top, enter the
+shop and product names and publish. Open the preview in a new tab or copy its
+link to another browser **on this Mac**. The original tab can revoke it.
+Listings expire after one hour or a server restart. No Firebase account is
+needed for temporary listings. The separate business dashboard uses the
+configured cloud project and can make real writes.
+
+For [direct try-on](http://127.0.0.1:5173/try-now), choose Tops and upload
+a garment or use a sample colour. Dress, bottoms, saree and fabric designs
+are experimental. Use a consenting adult photo with visible shoulders, arms
+and hips. A blurred face is supported when body landmarks are reliable. Consent, check the highlighted area and confirm only if it covers the
+right garment. Fast uses 7 steps and Quality uses 20. Timing depends on hardware. The image can be compared
+and downloaded as PNG. Visible edges and inaccurate garment details are
+possible. Cancellation removes the job when possible but GPU work may continue.
+The pilot limits each address to three renders per day per server process.
 
 ## Quick start
 
@@ -146,8 +195,7 @@ through an unrestricted command.
 ## Project status
 
 See [Starter status](docs/STARTER_STATUS.md) for the acceptance matrix and
-[Execution plan](docs/EXECUTION_PLAN.md) for remaining steps. Real model
-generation, live merchant upload verification and hosted cross-device checks
+[Execution plan](docs/EXECUTION_PLAN.md) for remaining steps. Live merchant upload verification and hosted cross-device checks
 remain pending. Hugging Face ZeroGPU is optional; development and local model
 benchmarking do not depend on its eligibility. No paid upgrade was made.
 

@@ -80,3 +80,38 @@ The owner approved the newly registered merchant account, but the latest
 server-side check still returned `email_verified: false`. No claim was assigned.
 The temporary local Google credential was removed. Verify the latest AreyWaah
 email and recheck before granting access.
+
+## Merchant activity
+
+Use the Firebase console collection `merchantAccounts`. The document key is
+the Auth UID. Each document has email, verification, disabled and approval
+snapshots, creation and last sign-in timestamps, loginCount and imageCount.
+The events subcollection records signups, profile snapshots, observed logins
+and successful images. The links subcollection counts images by trial slug.
+Shop profile fields remain in merchants. Changing the approval snapshot does
+not grant access. Publishing still requires a verified merchant claim.
+
+The loopback launcher enables a private SQLite outbox. It activates sync when
+the dedicated Google application default credentials exist in
+`~/.config/arewaah-gcloud`. Never put these credentials in the workspace.
+The CLI's cloud-platform scope is for local development. Use a separate
+least-privilege workload identity for a hosted service. Stop the API and
+revoke the dedicated login when no longer needed with
+
+```sh
+CLOUDSDK_CONFIG="$HOME/.config/arewaah-gcloud" .tools/google-cloud-sdk/bin/gcloud auth application-default revoke
+```
+
+While running, the worker scans Auth every five minutes and flushes up to
+50 pending events every 30 seconds. Local sign-ins are observed via a verified
+Firebase ID token. Retries use the same event ID and transaction. Two sign-ins
+in the same second are treated as one. Auth only supplies the latest sign-in
+for the initial import or between scans, so the totals are observed counts.
+The local dashboard reports this server's history. The console has synced data.
+Reopening an image does not increment counts. Anonymous direct previews have
+no merchant. The server attributes linked previews to the listing owner.
+
+Firebase Web SDK configuration, network traffic and the signed-in user's
+own session remain observable in their browser. Never send admin credentials,
+outbox data or another merchant's private events to clients. This checkout
+does not deploy Hosting or provision a persistent cloud worker.

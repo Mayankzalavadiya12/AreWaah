@@ -123,3 +123,20 @@ retention and model licenses; add hard resource limits; and verify the complete
 consented flow. Saree draping, blouse and fabric-design generation remain
 unsupported. No verified face-lock badge is shown for unavailable or rejected
 generation.
+
+## Apple Silicon showroom
+
+The launcher enables a single loopback worker and offline weights. The opt-in
+local shop keeps up to 20 garments in RAM for an hour and issues a separate
+revocation secret. Public catalog reads use Firestore single-document access
+under the public rules and an allowlisted Supabase path without admin access.
+The local shop never writes a listing to either cloud service.
+
+The MPS adapter uses BF16 weights and computes rotary position embeddings on
+CPU. The local parser runs on CPU with the same cv2 supplied by OpenCV contrib.
+MediaPipe and parser labels determine a proposed top region. The session and
+reviewed input are bound to the mask confirmation. A changed photo or mask
+fails before sampling. After rendering, pose checks, inward blending and a PNG
+round-trip check run before release. Only pixels outside that mask are guaranteed
+unchanged. Test results from a single upstream example do not establish coverage
+or appearance across other people, garments or poses.

@@ -4,6 +4,8 @@ import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { AppProvider } from './context/AppContext'
 import { Layout } from './components/Layout'
 import { Home } from './pages/Home'
+import { LocalShop } from './pages/LocalShop'
+import { localShop } from './services/tryOn'
 import { TryRoom } from './pages/TryRoom'
 import { Business, Dashboard, GarmentEditor, Login, StoreProfile } from './pages/Business'
 import { Info, NotFound } from './pages/Info'
@@ -21,6 +23,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode><BrowserRouter><AppProvider><ScrollManager />
     <Routes><Route element={<Layout />}>
       <Route index element={<Home />} />
+      {localShop && <Route path="local-shop" element={<LocalShop />} />}
       <Route path="try-now" element={<TryRoom />} />
       <Route path="try/:slug" element={<TryRoom />} />
       <Route path="showroom" element={<Showroom />} />

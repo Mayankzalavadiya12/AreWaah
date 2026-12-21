@@ -203,3 +203,125 @@ def test_expiry():
         store.submit(token, "address", lambda: png())
     assert error.value.code == "INVALID_SESSION"
     store.close()
+
+
+def test_public_link_read_and_revocation(monkeypatch):
+    from contextlib import contextmanager
+    from inference.catalog import FirebaseCatalog
+
+    slug = "a" * 40
+    origin = "https://example.supabase.co"
+    path = f"merchants/merchant/catalog/{slug}.webp"
+    fields = {key: {"stringValue": value} for key, value in {
+        "category": "tops", "type": "ready-made", "ownerUid": "merchant",
+        "imageUrl": "supabase://arewaah-catalog/" + path,
+    }.items()}
+    fields["styles"] = {"arrayValue": {"values": [{"stringValue": "Standard"}]}}
+    fields["active"] = {"booleanValue": True}
+    downloads = []
+
+    def read(url, **kwargs):
+        assert url.endswith("/publicTryLinks/" + slug)
+        return httpx.Response(200, json={"fields": fields}, request=httpx.Request("GET", url))
+
+    @contextmanager
+    def download(method, url, **kwargs):
+        downloads.append(url)
+        yield httpx.Response(200, content=b"shirt")
+
+    monkeypatch.setattr(httpx, "get", read)
+    monkeypatch.setattr(httpx, "stream", download)
+    catalog = FirebaseCatalog(origin)
+    assert catalog.resolve(slug, "ready-made", "Standard", "tops") == b"shirt"
+    with pytest.raises(ValueError, match="UNSUPPORTED_STYLE"):
+        catalog.resolve(slug, "ready-made", "Standard", "bottoms")
+    fields["active"] = {"booleanValue": False}
+    with pytest.raises(ValueError, match="LINK_REVOKED"):
+        catalog.resolve(slug, "ready-made", "Standard", "tops")
+    assert downloads == [origin + "/storage/v1/object/public/arewaah-catalog/" + path]
+
+
+def test_mask_review_requires_session_consent_and_valid_photo():
+    class ReviewRenderer(TestRenderer):
+        def preview_mask(self, person, category):
+            return png("orange"), "a" * 64
+
+    with Client(create_app(renderer=ReviewRenderer())) as client:
+        token = client.post("/v1/session", headers=ORIGIN).json()["token"]
+        headers = {**ORIGIN, "X-Session-Token": token}
+        files = {"person": ("person.png", png(), "image/png")}
+        assert client.post("/v1/mask", headers=ORIGIN, files=files).status_code == 403
+        assert client.post("/v1/mask", headers=headers, files=files).status_code == 400
+        response = client.post("/v1/mask", headers=headers, files=files, data={"consent": "true"})
+        assert response.content == png("orange")
+        assert response.headers["cache-control"] == "no-store"
+
+
+def test_showroom_link_lifecycle(monkeypatch):
+    monkeypatch.setenv("AREWAAH_LOCAL_SHOP", "true")
+    with Client(create_app(renderer=TestRenderer())) as client:
+        response = client.post("/v1/local-shop", headers=ORIGIN,
+                               data={"title": "Black top", "shop": "Demo"},
+                               files={"garment": ("top.png", png(), "image/png")})
+        listing = response.json()
+        path = "/v1/local-shop/" + listing["slug"]
+        assert client.get(path).json() == {"title": "Black top", "shopName": "Demo"}
+        assert client.get(path + "/image").headers["content-type"] == "image/webp"
+        assert client.delete(path, headers=ORIGIN).status_code == 403
+        headers = {**ORIGIN, "Authorization": "Bearer " + listing["secret"]}
+        assert client.delete(path, headers=headers).status_code == 204
+        assert client.get(path).status_code == client.get(path + "/image").status_code == 404
+
+
+def test_merchant_events_are_private_and_idempotent(tmp_path, monkeypatch):
+    from inference.activity import Activity
+    path = tmp_path / 'activity.db'
+    monkeypatch.setenv('AREWAAH_ACTIVITY_DB', str(path))
+    monkeypatch.delenv('AREWAAH_FIRESTORE_SYNC', raising=False)
+    with Client(create_app(renderer=TestRenderer())) as client:
+        url = '/v1/merchant/activity'
+        assert client.post(url, headers=ORIGIN).status_code == 401
+        monkeypatch.setattr('inference.activity.identity', lambda req: {'sub':'merchantA','auth_time':100})
+        for _ in range(2):
+            assert client.post(url, headers=ORIGIN).json()['logins'] == 1
+        db = Activity(path)
+        for _ in range(2):
+            db.record('merchantA', 'image', 'one', 'link')
+        db.record('merchantB', 'image', 'two', 'other')
+        result = client.post(url, headers=ORIGIN).json()
+        assert result['images'] == 1 and result['links'] == {'link': 1}
+        assert result['sync'] == 'local'
+
+
+def test_link_owner_gets_only_completed_renders(tmp_path, monkeypatch):
+    from inference.activity import Activity
+    path = tmp_path / "events.sqlite3"
+    monkeypatch.setenv("AREWAAH_ACTIVITY_DB", str(path))
+    monkeypatch.delenv("AREWAAH_FIRESTORE_SYNC", raising=False)
+
+    class Catalog:
+        def resolve_owned(self, *args):
+            return png("blue"), "merchantA"
+
+    renderer = TestRenderer()
+    with Client(create_app(renderer=renderer, catalog=Catalog())) as client:
+        token = client.post("/v1/session", headers=ORIGIN).json()["token"]
+        slug = "b" * 40
+        for expected in ("complete", "failed"):
+            data = dict(type="ready-made", style="Standard", category="tops", slug=slug,
+                        request_id=str(uuid4()), consent="true")
+            job = client.post("/v1/try-on", headers={**ORIGIN, "X-Session-Token": token},
+                              data=data, files={"person": ("p.png", png(), "image/png")}).json()
+            url = "/v1/jobs/" + job["job_id"]
+            headers = {"Authorization": "Bearer " + job["token"]}
+            for _ in range(100):
+                state = client.get(url, headers=headers).json()["state"]
+                if state != "running":
+                    break
+                time.sleep(.01)
+            assert state == expected
+            if expected == "complete":
+                for _ in range(2):
+                    assert client.get(url + "/result", headers=headers).status_code == 200
+            assert Activity(path).summary("merchantA")["links"] == {slug: 1}
+            renderer.render = lambda *args: b"bad"

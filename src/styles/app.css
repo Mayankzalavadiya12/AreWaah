@@ -580,3 +580,17 @@ h2, h3 { letter-spacing: -.035em; }
     transition: none !important;
   }
 }
+
+.outfit-options, .shade-list { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0 }
+.outfit-options button { border:1px solid #d9c7ba; border-radius:14px; background:#fff; color:#533329; padding:11px 16px; cursor:pointer; font:inherit; font-weight:600 }
+.outfit-options button[aria-pressed=true] { background:#522b33; color:white; border-color:#522b33 }
+.mode-picker button { flex:1; min-width:115px; text-align:left }
+.mode-picker small { display:block; font-weight:400; margin-top:3px }
+.outfit-reference { display:flex; gap:16px; align-items:center; padding:14px; margin-top:18px; background:#faf5ef; border-radius:18px; font-size:.93rem }
+.outfit-reference img { width:32%; max-width:138px; border-radius:12px }
+.outfit-reference p { line-height:1.45; margin:6px 0 }
+.shade-list button { width:30px; height:30px; border-radius:50%; border:2px solid white; cursor:pointer }
+.shade-list button[aria-pressed=true] { outline:2px solid #66342c }
+.render-progress { width:100%; display:block; height:14px; accent-color:#ae422d; margin:14px 0 }
+.image-picker .camera-button { margin-inline-start:14px }
+.activity-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:16px; margin-block:18px; color:var(--muted) } .activity-grid strong { display:block; color:var(--ink); font-size:1.2rem; margin-top:6px }

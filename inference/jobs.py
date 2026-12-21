@@ -30,6 +30,7 @@ class Session:
 class Job:
     token_hash: str
     expires: float
+    progress: int = 0
     state: str = "running"
     result: bytes | None = None
     error: str | None = None
@@ -84,7 +85,7 @@ class JobStore:
             session.requests += 1
             self.address_requests[address] = self.address_requests.get(address, 0) + 1
 
-    def submit(self, session_token: str, address: str, render: Callable[[], bytes]):
+    def submit(self, session_token: str, address: str, render: Callable, *, tracked=False, on_success=None):
         with self.lock:
             self._prune()
             session = self.sessions.get(digest(session_token))
@@ -102,10 +103,17 @@ class JobStore:
             job_id, token = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
             self.jobs[job_id] = Job(digest(token), self.clock() + 900)
             self.busy = True
-        self.executor.submit(self._run, job_id, render)
+        def report(percent):
+            with self.lock:
+                job = self.jobs.get(job_id)
+                if job is None:
+                    raise ValueError("CANCELLED")
+                job.progress = max(job.progress, min(99, int(percent)))
+
+        self.executor.submit(self._run, job_id, (lambda: render(report)) if tracked else render, on_success)
         return job_id, token
 
-    def _run(self, job_id: str, render: Callable[[], bytes]):
+    def _run(self, job_id: str, render: Callable[[], bytes], on_success=None):
         result, error = None, None
         started = self.clock()
         try:
@@ -124,6 +132,11 @@ class JobStore:
                 self._prune()
                 job = self.jobs.get(job_id)
                 if job:
+                    if error is None and on_success:
+                        try:
+                            on_success(job_id)
+                        except Exception:
+                            result, error = None, "ENGINE_FAILED"
                     job.result, job.error = result, error
                     job.state = "failed" if error else "complete"
                 self.busy = False
@@ -150,7 +163,7 @@ class JobStore:
     def status(self, job_id: str, token: str):
         with self.lock:
             job = self._authorized(job_id, token)
-            return {"state": job.state, "error": job.error}
+            return {"state": job.state, "error": job.error, "progress": 100 if job.state == "complete" else job.progress}
 
     def result(self, job_id: str, token: str) -> bytes:
         with self.lock:

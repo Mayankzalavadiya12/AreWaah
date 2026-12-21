@@ -29,25 +29,43 @@ class LocalFashnProvider:
     @staticmethod
     def validate_runtime():
         import torch
-        if not torch.cuda.is_available():
-            raise ValueError("GPU_UNAVAILABLE")
+        if torch.cuda.is_available():
+            return "cuda"
+        if hasattr(torch, "backends") and torch.backends.mps.is_available():
+            return "mps"
+        raise ValueError("GPU_UNAVAILABLE")
 
     categories = ("tops", "bottoms", "one-pieces")
 
-    def render(self, person: Any, garment: Any, category: str) -> Any:
+    def render(self, person: Any, garment: Any, category: str, steps=20, report=None) -> Any:
         if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         if self.pipeline is None:
-            self.validate_runtime()
+            device = self.validate_runtime()
             from fashn_vton import TryOnPipeline
+            if device == "mps":
+                from .apple import ApplePipeline
+                pipeline_class = ApplePipeline
+            else:
+                pipeline_class = TryOnPipeline
+            self.pipeline = pipeline_class(weights_dir=str(self.weights_dir), device=device)
+        hook = None
+        if report:
+            report(10)
+            completed = 0
 
-            self.pipeline = TryOnPipeline(weights_dir=str(self.weights_dir), device="cuda")
-        result = self.pipeline(
-            person_image=person,
-            garment_image=garment,
-            category=category,
-            num_samples=1,
-        )
+            def step_done(module, args, output):
+                nonlocal completed
+                completed += 1
+                report(10 + 82 * completed / steps)
+
+            hook = self.pipeline.tryon_model.final_layer.register_forward_hook(step_done)
+        try:
+            result = self.pipeline(person_image=person, garment_image=garment,
+                                   category=category, num_samples=1, num_timesteps=steps)
+        finally:
+            if hook:
+                hook.remove()
         if not result.images:
             raise RuntimeError("The model returned no candidate.")
         return result.images[0]
@@ -115,16 +133,84 @@ class FaceLockedCandidateRenderer:
     representative synthetic results is still required before public release.
     """
 
-    categories = LocalFashnProvider.categories
+    categories = ("tops",)
 
     def __init__(self, provider: TryOnProvider, analyzer):
+        from threading import Lock
         self.provider, self.analyzer = provider, analyzer
+        self.lock = Lock()
+        if isinstance(provider, LocalFashnProvider) and provider.validate_runtime() == "mps":
+            self.categories = provider.categories
 
-    def render(self, person: Image.Image, garment: Image.Image, category: str) -> bytes:
+    def suggest_category(self, image):
+        if not isinstance(self.provider, LocalFashnProvider) or self.provider.validate_runtime() != "mps":
+            return None
+        import numpy as np
+        from .apple import local_parser
+        image.thumbnail((576, 864))
+        if not self.lock.acquire(blocking=False):
+            return None
+        try:
+            labels = local_parser(str(self.provider.weights_dir.resolve())).predict(np.array(image))
+        finally:
+            self.lock.release()
+        areas = {"tops": (labels == 3).mean(), "bottoms": np.isin(labels, [5, 6]).mean(),
+                 "one-pieces": (labels == 4).mean()}
+        first, second, _ = sorted(areas, key=areas.get, reverse=True)
+        return first if areas[first] > max(.04, areas[second] * 1.25) else None
+
+    def _prepare(self, person, category):
+        import numpy as np
+        from .vision import propose_tops_masks
+        analysis = self.analyzer.analyze(person)
+        labels = None
+        if isinstance(self.provider, LocalFashnProvider) and self.provider.validate_runtime() == "mps":
+            from .apple import local_parser
+            labels = local_parser(str(self.provider.weights_dir.resolve())).predict(np.array(person))
+        editable, _ = propose_tops_masks(analysis, person.size, labels, category)
+        return analysis, editable
+
+    @staticmethod
+    def _signature(person, editable):
+        from hashlib import sha256
+        signature = sha256(person.tobytes())
+        signature.update(editable.tobytes())
+        return signature.hexdigest()
+
+    def preview_mask(self, person, category="tops"):
+        from io import BytesIO
+        from .vision import mask_overlay
+        with self.lock:
+            _, editable = self._prepare(person, category)
+        output = BytesIO()
+        mask_overlay(person, editable).save(output, format="PNG")
+        return output.getvalue(), self._signature(person, editable)
+
+    def render(self, person: Image.Image, garment: Image.Image, category: str,
+               confirmation: str = "", quality="quality", report=None) -> bytes:
         if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
-        from .vision import research_composite
+        from .vision import validate_alignment
+        from .pixels import compose_verified
 
-        candidate = self.provider.render(person, garment, category)
-        composite, _mask = research_composite(person, candidate, self.analyzer)
-        return composite
+        with self.lock:
+            analysis, editable = self._prepare(person, category)
+            if self._signature(person, editable) != confirmation:
+                raise ValueError("MASK_UNCERTAIN")
+            if isinstance(self.provider, LocalFashnProvider):
+                candidate = self.provider.render(person, garment, category, 7 if quality == "fast" else 20, report)
+            else:
+                candidate = self.provider.render(person, garment, category)
+            if report:
+                report(96)
+            if abs(person.width / person.height - candidate.width / candidate.height) > .01:
+                raise ValueError("ALIGNMENT_FAILED")
+            validate_alignment(analysis, self.analyzer.analyze(candidate))
+        aligned = candidate.convert("RGB").resize(person.size, Image.Resampling.LANCZOS)
+        # Feather inward. compose_verified copies all protected pixels exactly.
+        import cv2
+        import numpy as np
+        distance = cv2.distanceTransform(editable.astype(np.uint8), cv2.DIST_L2, 3)
+        alpha = np.clip(distance / max(1.05, min(person.size) * .0012), 0, 1)
+        blended = Image.composite(aligned, person, Image.fromarray((alpha * 255).astype(np.uint8)))
+        return compose_verified(person, blended, editable, ~editable)

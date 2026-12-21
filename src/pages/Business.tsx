@@ -8,6 +8,8 @@ import { Icon } from '../components/Icon'
 import { Reveal } from '../components/Reveal'
 import { ImagePicker, useSelectedImage } from '../components/ImagePicker'
 import { firebaseReady, firebaseServices, liveWritesEnabled } from '../services/firebase'
+import { readActivity, type Activity } from '../services/activity'
+import { localShop } from '../services/tryOn'
 import { authProblem } from '../services/authErrors'
 import { catalogStorageReady as storageReady } from '../services/catalogStorage'
 import { displayImageUrl, getGarment, getMerchantProfile, listGarments, publishGarment, revokeTrial, saveMerchantProfile, updateGarment } from '../services/catalog'
@@ -107,6 +109,22 @@ export function Dashboard() {
   const [search, setSearch] = useState('')
   const [revision, setRevision] = useState(0)
   const uid = user?.uid
+  const [metrics, setMetrics] = useState<{uid: string; data: Activity | null}>()
+  const stats = metrics?.uid === uid ? metrics?.data : undefined
+  useEffect(() => {
+    if (!user || !localShop) return
+    let active = true
+    const update = () => {
+      if (document.hidden) return
+      void readActivity(user).then(data => {
+        if (active) setMetrics({uid: user.uid, data})
+      }).catch(() => { if (active) setMetrics({uid: user.uid, data: null}) })
+    }
+    update()
+    const timer = setInterval(update, 30000)
+    window.addEventListener('focus', update)
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', update) }
+  }, [user, revision])
   useEffect(() => {
     let alive = true
     if (!uid || !merchant || !user?.emailVerified) { setLoading(false); return }
@@ -151,6 +169,17 @@ export function Dashboard() {
         </div>
         <button className="button button-outline" onClick={() => void logout()}>{t('logout')}</button>
       </div>
+      {localShop && <section className="panel">
+        <h2>{t('activity')}</h2>
+        {stats ? <>
+          <div className="activity-grid">
+            <div>{t('imagesMade')}<strong>{stats.images}</strong></div>
+            <div>{t('logins')}<strong>{stats.logins}</strong></div>
+            <div>{t('lastLogin')}<strong>{new Date(stats.lastLogin * 1000).toLocaleString()}</strong></div>
+          </div>
+          <p className="muted">{t(stats.sync === 'synced' ? 'cloudSynced' : stats.sync === 'pending' ? 'syncPending' : 'localOnly')}</p>
+        </> : <Notice>{t(stats === null ? 'activityError' : 'loading')}</Notice>}
+      </section>}
       {!allowed && (
         <section className="panel verification-panel">
           <div className="verification-head">
@@ -178,6 +207,7 @@ export function Dashboard() {
           <img src={displayImageUrl(item.imageUrl)} alt={item.title} />
           <div className="catalog-body"><span className={`status ${item.active ? 'active' : ''}`}>{t(item.active ? 'active' : 'revoked')}</span>
             <h3>{item.title}</h3>
+            {stats && <p>{t('imagesMade')} · {stats.links[item.id] || 0}</p>}
             <div className="inline-actions">
               {item.active && <button className="button button-outline" onClick={() => { setSharing(sharing === item.id ? null : item.id); setCopied(false) }}>{t('share')}</button>}
               {item.active && liveWritesEnabled && <Link className="button button-outline" to={`/dashboard/catalog/${item.id}/edit`}>{t('edit')}</Link>}
