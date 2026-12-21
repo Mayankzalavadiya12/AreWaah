@@ -37,7 +37,7 @@ class LocalFashnProvider:
 
     categories = ("tops", "bottoms", "one-pieces")
 
-    def render(self, person: Any, garment: Any, category: str, steps=20, report=None) -> Any:
+    def render(self, person: Any, garment: Any, category: str, steps=20, report=None, *, saree=False) -> Any:
         if category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         if self.pipeline is None:
@@ -62,7 +62,9 @@ class LocalFashnProvider:
             hook = self.pipeline.tryon_model.final_layer.register_forward_hook(step_done)
         try:
             result = self.pipeline(person_image=person, garment_image=garment,
-                                   category=category, num_samples=1, num_timesteps=steps)
+                                   category=category, num_samples=1, num_timesteps=steps,
+                                   **({"garment_photo_type": "flat-lay", "segmentation_free": False}
+                                      if saree else {}))
         finally:
             if hook:
                 hook.remove()
@@ -167,8 +169,13 @@ class FaceLockedCandidateRenderer:
         if isinstance(self.provider, LocalFashnProvider) and self.provider.validate_runtime() == "mps":
             from .apple import local_parser
             labels = local_parser(str(self.provider.weights_dir.resolve())).predict(np.array(person))
-        editable, _ = propose_tops_masks(analysis, person.size, labels, category)
-        return analysis, editable
+        saree = category == "saree"
+        clothing, _ = propose_tops_masks(analysis, person.size, labels, "one-pieces" if saree else category)
+        editable = clothing
+        if saree:
+            from .drape import drape_area
+            editable = drape_area(analysis, labels, editable)
+        return analysis, editable, clothing
 
     @staticmethod
     def _signature(person, editable):
@@ -181,32 +188,42 @@ class FaceLockedCandidateRenderer:
         from io import BytesIO
         from .vision import mask_overlay
         with self.lock:
-            _, editable = self._prepare(person, category)
+            _, editable, _ = self._prepare(person, category)
         output = BytesIO()
         mask_overlay(person, editable).save(output, format="PNG")
         return output.getvalue(), self._signature(person, editable)
 
     def render(self, person: Image.Image, garment: Image.Image, category: str,
                confirmation: str = "", quality="quality", report=None) -> bytes:
-        if category not in self.categories:
+        saree = category == "saree"
+        model_category = "one-pieces" if saree else category
+        if model_category not in self.categories:
             raise ValueError("UNSUPPORTED_STYLE")
         from .vision import validate_alignment
         from .pixels import compose_verified
 
         with self.lock:
-            analysis, editable = self._prepare(person, category)
+            analysis, editable, clothing = self._prepare(person, category)
             if self._signature(person, editable) != confirmation:
                 raise ValueError("MASK_UNCERTAIN")
             if isinstance(self.provider, LocalFashnProvider):
-                candidate = self.provider.render(person, garment, category, 7 if quality == "fast" else 20, report)
+                candidate = self.provider.render(person, garment, model_category, 7 if quality == "fast" else 20, report, saree=saree)
             else:
                 candidate = self.provider.render(person, garment, category)
             if report:
                 report(96)
             if abs(person.width / person.height - candidate.width / candidate.height) > .01:
                 raise ValueError("ALIGNMENT_FAILED")
-            validate_alignment(analysis, self.analyzer.analyze(candidate))
-        aligned = candidate.convert("RGB").resize(person.size, Image.Resampling.LANCZOS)
+            aligned = candidate.convert("RGB").resize(person.size, Image.Resampling.LANCZOS)
+            generated = self.analyzer.analyze(aligned if saree else candidate)
+            validate_alignment(analysis, generated)
+            if saree:
+                import numpy as np
+                from .apple import local_parser
+                from .drape import fit_drape
+                parser = local_parser(str(self.provider.weights_dir.resolve()))
+                aligned, editable = fit_drape(aligned, editable, clothing,
+                                              parser.predict(np.array(aligned)), generated)
         # Feather inward. compose_verified copies all protected pixels exactly.
         import cv2
         import numpy as np

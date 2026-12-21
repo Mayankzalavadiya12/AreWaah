@@ -48,11 +48,11 @@ export async function suggestCategory(garment: Blob, signal: AbortSignal) {
   return isCategory(data.category) ? data.category : undefined
 }
 
-export async function reviewMask(person: Blob, consent: boolean, signal: AbortSignal, category: GarmentCategory) {
+export async function reviewMask(person: Blob, consent: boolean, signal: AbortSignal, category: GarmentCategory, saree = false) {
   if (!base || !consent) throw new Error('PROVIDER_NOT_CONFIGURED')
   const token = await createSession(signal)
   const form = new FormData()
-  form.set('category', category)
+  form.set('category', saree ? 'saree' : category)
   form.set('person', person, 'person.png')
   form.set('consent', 'true')
   const response = await checked(await fetch(base + '/v1/mask', {
@@ -93,7 +93,7 @@ export async function generatePreview(input: {
   if (input.garment && !input.slug) form.set('garment', input.garment, 'garment.webp')
   if (input.slug) form.set('slug', input.slug)
   form.set('type', input.type); form.set('style', input.style); form.set('category', input.category)
-  if (input.type !== 'ready-made') {
+  if (input.type === 'fabric') {
     if (input.neckline) form.set('neckline', input.neckline)
     if (input.sleeve) form.set('sleeve', input.sleeve)
     if (input.pallu) form.set('pallu', input.pallu, 'pallu.webp')

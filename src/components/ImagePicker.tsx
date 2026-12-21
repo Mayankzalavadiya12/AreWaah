@@ -70,8 +70,10 @@ export function ImagePicker({ label, image, onChange, camera = false }: {
         {image ? <img src={image.preview} alt={label} /> : <><span className="upload-icon"><Icon name="upload" size={24} /></span><strong>{t('upload')}</strong><small>{t('photoHint')}</small></>}
         {image && <span className="change-label">{t('change')}</span>}
       </button>
-      {image && <button className="text-button" type="button" onClick={() => onChange(null)}>{t('removeImage')}</button>}
-      {camera && <button className="text-button camera-button" type="button" onClick={() => void startCamera()}><Icon name="camera" size={18} />{t('camera')}</button>}
+      {(camera || image) && <div className="photo-tools">
+        {image && <button className="text-button" type="button" onClick={() => onChange(null)}><Icon name="close" size={16} />{t('removeImage')}</button>}
+        {camera && <button className="text-button camera-button" type="button" onClick={() => void startCamera()}><Icon name="camera" size={18} />{t('camera')}</button>}
+      </div>}
     </>}
     <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" tabIndex={-1} onChange={e => void select(e.target.files?.[0])} />
     {error && <p className="field-error" role="alert">{error}</p>}

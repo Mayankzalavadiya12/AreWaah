@@ -63,7 +63,7 @@ export async function outfitReference(o: Options): Promise<Blob> {
     if (trim && !texture) c.stroke(shape)
     c.restore()
   }
-  const skirt = 'M200 370 L440 370 Q455 570 554 888 Q320 945 86 888 Q185 570 200 370Z'
+  const skirt = sari ? 'M185 339 Q320 379 455 339 Q483 482 494 914 Q320 949 146 914 Q157 477 185 339Z' : 'M200 370 L440 370 Q455 570 554 888 Q320 945 86 888 Q185 570 200 370Z'
   if (o.category === 'bottoms') {
     await panel('M190 165 H450 L552 870 Q320 940 88 870Z', o.shade, undefined, true)
   } else {
@@ -76,7 +76,7 @@ export async function outfitReference(o: Options): Promise<Blob> {
     const body = kurta
       ? 'M250 95 ' + neck + ' L484 123 L601 '+length+' L513 '+(length+22)+' L458 258 L466 790 Q320 812 174 790 L182 258 L127 '+(length+22)+' L39 '+length+' L156 123Z'
       : 'M250 95 ' + neck + ' L496 135 L603 '+length+' L517 '+(length+32)+' L466 249 L436 346 L'+(640-width)+' '+end+' Q320 '+(end+38)+' '+width+' '+end+' L204 346 L174 249 L123 '+(length+32)+' L37 '+length+' L144 135Z'
-    await panel(body, sari ? o.blouseShade : o.shade, sari ? o.blouse : o.garment, o.type !== 'ready-made', [36, 90, 568, Math.max(length+32, end+20)-90])
+    await panel(body, sari ? o.blouseShade || o.shade : o.shade, sari ? o.blouse || (!o.blouseShade ? o.garment : undefined) : o.garment, o.type === 'fabric', [36, 90, 568, Math.max(length+32, end+20)-90])
     if (kurta) {
       if (o.neckline === 'mandarin') {
         await panel('M250 95 L252 63 Q320 91 388 63 L390 95 Q320 173 250 95Z', o.shade, o.garment, false, [250, 63, 140, 72])
@@ -89,15 +89,28 @@ export async function outfitReference(o: Options): Promise<Blob> {
         c.beginPath(); c.arc(320, start + 17 + i * 36, 4, 0, Math.PI * 2); c.fill()
       }
     }
-    if (separate) await panel(skirt, o.shade, o.garment, true, [86, 370, 468, 548])
+    if (separate) await panel(skirt, o.shade, o.garment, true, sari ? [146, 339, 348, 594] : [86, 370, 468, 548])
     if (sari) {
       c.save()
       if (o.style === 'Gujarati seedha pallu') { c.translate(640,0); c.scale(-1,1) }
       const drape = o.pallu || o.garment
-      await panel('M395 92 L488 127 L539 742 L428 774Z', o.shade, drape, true, [395, 92, 144, 682])
-      // Wrap the fabric across the torso and tuck it into the waist.
-      await panel('M187 327 Q316 280 395 92 L488 127 Q441 260 449 410 Q313 462 184 432Z',
-        o.shade, drape, true, [184, 92, 304, 354])
+      // Fan out the waist pleats and orient the woven border along the pallu.
+      for (let i = 0; i < 6; i++) {
+        const x = 276 + i * 13
+        const bottom = 230 + i * 28
+        const fold = c.createLinearGradient(bottom, 900, bottom + 28, 900)
+        fold.addColorStop(0, '#18071770')
+        fold.addColorStop(.65, '#ffffff15')
+        fold.addColorStop(1, '#20051435')
+        c.fillStyle = fold
+        c.fill(new Path2D('M'+x+' 395 L'+bottom+' 922 l28 0 L'+(x+13)+' 395 Z'))
+      }
+      c.save()
+      c.translate(437, 108)
+      c.rotate(.68)
+      await panel('M-55 13 L54 -17 Q94 158 47 394 L-65 343 Q-15 179 -55 13Z',
+        o.shade, drape, true, [-65, -17, 126, 411])
+      c.restore()
       c.restore()
     }
   }

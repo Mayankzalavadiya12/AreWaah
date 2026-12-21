@@ -584,13 +584,56 @@ h2, h3 { letter-spacing: -.035em; }
 .outfit-options, .shade-list { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0 }
 .outfit-options button { border:1px solid #d9c7ba; border-radius:14px; background:#fff; color:#533329; padding:11px 16px; cursor:pointer; font:inherit; font-weight:600 }
 .outfit-options button[aria-pressed=true] { background:#522b33; color:white; border-color:#522b33 }
-.mode-picker button { flex:1; min-width:115px; text-align:left }
-.mode-picker small { display:block; font-weight:400; margin-top:3px }
 .outfit-reference { display:flex; gap:16px; align-items:center; padding:14px; margin-top:18px; background:#faf5ef; border-radius:18px; font-size:.93rem }
 .outfit-reference img { width:32%; max-width:138px; border-radius:12px }
 .outfit-reference p { line-height:1.45; margin:6px 0 }
 .shade-list button { width:30px; height:30px; border-radius:50%; border:2px solid white; cursor:pointer }
 .shade-list button[aria-pressed=true] { outline:2px solid #66342c }
 .render-progress { width:100%; display:block; height:14px; accent-color:#ae422d; margin:14px 0 }
-.image-picker .camera-button { margin-inline-start:14px }
 .activity-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:16px; margin-block:18px; color:var(--muted) } .activity-grid strong { display:block; color:var(--ink); font-size:1.2rem; margin-top:6px }
+
+/* Photo actions and preview settings */
+.photo-tools { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px }
+.photo-tools .text-button {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  margin:0; padding:9px 14px; min-height:42px; border-radius:12px;
+  border:1px solid #e4d7ce; background:white; color:#563936;
+  font-size:13px; text-decoration:none;
+}
+.photo-tools .camera-button { background:#fff5ef; color:#8b3625; border-color:#f3d2c5 }
+.photo-tools button:not(:disabled):hover { border-color:#a4513b; background:#ffede3 }
+.photo-tools svg, .mode-picker svg { flex:none }
+.portrait-panel { container-type:inline-size; min-width:0 }
+.portrait-panel .change-label { box-shadow:0 2px 10px #32190f19; color:#462a27 }
+.portrait-panel > .muted { margin:12px 0 0; color:#665751; line-height:1.6 }
+.preview-settings { margin:22px 0 18px; border:0; padding:0; min-width:0 }
+.preview-settings legend { font-size:15px; font-weight:700; padding:0; margin-bottom:10px }
+.mode-picker { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.mode-picker button {
+  display:flex; align-items:center; gap:10px; padding:15px 13px;
+  border:1px solid #dfd3ca; border-radius:15px; background:#fff;
+  color:#4e3935; cursor:pointer; font:inherit; font-size:14px; font-weight:700;
+  text-align:start; line-height:1.35; overflow-wrap:anywhere;
+}
+.mode-picker small { display:block; font-size:12px; font-weight:500; margin-top:4px; color:#71635e }
+.mode-picker button[aria-pressed=true] { background:#522b33; color:white; border-color:#522b33 }
+.mode-picker button[aria-pressed=true] small { color:#f6dcd6 }
+.mode-picker button[aria-pressed=false]:not(:disabled):hover { background:#fff6f0; border-color:#b68070 }
+.mode-mark { display:grid; place-items:center; margin-inline-start:auto; flex:none; width:18px; height:18px; border-radius:50%; border:1px solid #cbbab2 }
+[aria-pressed=true] .mode-mark { border-color:#ffb097; background:#ffb097; color:#431c21 }
+.photo-consent { background:#faf6f1; padding:16px; border-radius:14px }
+.photo-consent .check-field { font-size:14px; line-height:1.55; cursor:pointer }
+.photo-consent input { margin-top:2px }
+.photo-consent .inline-link { display:inline-flex; align-items:center; gap:6px; margin:9px 0 0 28px; font-size:13px; text-decoration:none }
+.photo-consent .inline-link:hover { text-decoration:underline }
+.portrait-panel .review-area { display:flex; justify-content:center; width:100%; padding:13px 4px 0; font-size:13px }
+.workspace-fieldset:disabled button:disabled { opacity:1; cursor:wait }
+.workspace-fieldset:disabled .photo-tools { opacity:.78 }
+@container (max-width: 395px) {
+  .mode-picker button { flex-wrap:wrap; gap:7px; padding:12px }
+  .mode-picker button > span:first-of-type { order:3; width:100% }
+  .photo-tools .text-button { flex:1 1 115px; padding:8px; font-size:12px }
+  .photo-consent { padding:12px }
+  .photo-consent .check-field { font-size:13px }
+}
+.shade-list .match-fabric { width:auto; height:auto; border-radius:20px; padding:5px 10px; color:#522b33; background:#fff; font-size:12px; font-weight:650 }

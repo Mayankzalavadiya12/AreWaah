@@ -33,7 +33,7 @@ function TrialSession({ slug }: { slug?: string }) {
   const [category, setCategory] = useState<GarmentCategory | ''>('tops')
   const [quality, setQuality] = useState<'fast' | 'quality'>('fast')
   const [progress, setProgress] = useState(0)
-  const [blouseShade, setBlouseShade] = useState(shades[2])
+  const [blouseShade, setBlouseShade] = useState('')
   const [shade, setShade] = useState(shades[0])
   const [reference, setReference] = useSelectedImage()
   const [suggestion, setSuggestion] = useState('')
@@ -93,6 +93,7 @@ function TrialSession({ slug }: { slug?: string }) {
     setDetecting(false)
     setSuggestion('')
     setType(value)
+    if (value === 'saree') setQuality('quality')
     setCategory(target)
     setStyle(value === 'fabric' ? fabricStyles[0] : value === 'saree' ? 'Classic Nivi' : 'Standard')
     setNeckline('round')
@@ -118,7 +119,7 @@ function TrialSession({ slug }: { slug?: string }) {
     const abort = new AbortController()
     controller.current = abort
     try {
-      const checked = mask ?? await reviewMask(person.blob, consent, abort.signal, category)
+      const checked = mask ?? await reviewMask(person.blob, consent, abort.signal, category, type === 'saree')
       if (abort.signal.aborted) {
         if (!mask) URL.revokeObjectURL(checked.url)
         return
@@ -129,7 +130,7 @@ function TrialSession({ slug }: { slug?: string }) {
       }
       if (!mask) URL.revokeObjectURL(checked.url)
       setProgress(1)
-      const image = await generatePreview({ merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
+      const image = await generatePreview({ merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: type === 'saree' ? 'saree' : 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
       if (abort.signal.aborted) URL.revokeObjectURL(image)
       else { setMask(null); setResult(image); setView('after') }
     } catch (e) {
@@ -212,37 +213,49 @@ function TrialSession({ slug }: { slug?: string }) {
                 style={{backgroundColor: color}} onClick={() => { setShade(color); resetResult() }} />)}</div>}
             {type === 'saree' && !blouse && <>
               <strong>{t('blouseColour')}</strong>
-              <div className="shade-list">{shades.map(color =>
+              <div className="shade-list">
+                <button type="button" className="match-fabric" aria-pressed={!blouseShade}
+                  onClick={() => { setBlouseShade(''); resetResult() }}>{t('matchFabric')}</button>
+                {shades.map(color =>
                 <button type="button" key={color} aria-label={t('blouseColour') + ' ' + color} aria-pressed={blouseShade === color}
                   style={{backgroundColor: color}} onClick={() => { setBlouseShade(color); resetResult() }} />)}</div>
             </>}
           </div>
         </div>}
       </section>
-      <section className="panel">
+      <section className="panel portrait-panel">
         <div className="panel-head"><span className="panel-step-badge">02 · {t('step2')}</span></div>
         <ImagePicker label={t('person')} image={person} camera onChange={v => { setPerson(v); setConsent(false); resetResult() }} />
         <p className="muted">{t('personHint')}</p>
-        <div className="outfit-options mode-picker">
+        <fieldset className="preview-settings">
+          <legend>{t('previewMode')}</legend>
+          <div className="mode-picker">
           {(['fast', 'quality'] as const).map(v => <button key={v} type="button" aria-pressed={quality === v}
-            onClick={() => setQuality(v)}>{t(v)}<small>{v === 'fast' ? '7' : '20'} {t('steps')}</small></button>)}
-        </div>
+            onClick={() => setQuality(v)}>
+            <Icon name={v === 'fast' ? 'clock' : 'spark'} size={19} />
+            <span>{t(v)}<small>{v === 'fast' ? '7' : '20'} {t('steps')}</small></span>
+            <span className="mode-mark">{quality === v && <Icon name="check" size={13} />}</span>
+          </button>)}
+          </div>
+        </fieldset>
+        <div className="photo-consent">
         <label className="check-field"><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); resetResult() }} />{t('consent')}</label>
-        <Link className="inline-link" to="/privacy">{t('photoPrivacy')}</Link>
+        <Link className="inline-link" to="/privacy" target="_blank" rel="noopener"><Icon name="lock" size={14} />{t('photoPrivacy')}<Icon name="upRight" size={14} /></Link>
+        </div>
         {!capabilities.enabled && <Notice>{t('unavailable')}</Notice>}
         {capabilities.enabled && (type !== 'ready-made' || category) && !supported && <Notice>{t('unsupportedStyle')}</Notice>}
         {mask && <div aria-live="polite">
-          <img className="result-image" src={mask.url} alt={t('maskHint')} />
-          <p>{t('maskHint')}</p>
+          <img className="result-image" src={mask.url} alt={t(type === 'saree' ? 'sareeMaskHint' : 'maskHint')} />
+          <p>{t(type === 'saree' ? 'sareeMaskHint' : 'maskHint')}</p>
           <button type="button" className="button button-outline" onClick={resetResult}>{t('cancel')}</button>
         </div>}
-        {!mask && !busy && <button type="button" className="text-button" disabled={!ready}
-          onClick={() => void generate(true)}>{t('checkMask')}</button>}
         {error && <Notice tone="error">{error}</Notice>}
         <button type="button" className="button button-primary full-width" disabled={!ready || busy} onClick={() => void generate()}>
           {busy && <span className="spinner" aria-hidden="true" />}
           {busy ? (progress > 0 ? t('rendering') + ' · ' + progress + '%' : t('loading')) : mask ? t('confirmMask') : t('generate')} {!busy && <Icon name="arrow" />}
         </button>
+        {!mask && !busy && ready && <button type="button" className="text-button review-area"
+          onClick={() => void generate(true)}>{t('checkMask')}</button>}
       </section>
     </fieldset>
     {busy && <div className="generating-card" role="status" aria-live="polite">
