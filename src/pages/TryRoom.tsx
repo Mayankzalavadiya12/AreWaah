@@ -96,6 +96,7 @@ function TrialSession({ slug }: { slug?: string }) {
     setCategory(target)
     setStyle(value === 'fabric' ? fabricStyles[0] : value === 'saree' ? 'Classic Nivi' : 'Standard')
     setNeckline('round')
+    setSleeve('short')
     resetResult()
   }
   async function detect(blob: Blob) {
@@ -111,19 +112,24 @@ function TrialSession({ slug }: { slug?: string }) {
     } catch { if (!abort.signal.aborted) setSuggestion(t('manualHint')) }
     finally { if (!abort.signal.aborted) setDetecting(false) }
   }
-  async function generate() {
+  async function generate(reviewOnly = false) {
     if (!person || !ready || busy || !category) return
     setProgress(0); setBusy(true); setResult(''); setError('')
     const abort = new AbortController()
     controller.current = abort
     try {
-      if (!mask) {
-        const preview = await reviewMask(person.blob, consent, abort.signal, category)
-        if (abort.signal.aborted) URL.revokeObjectURL(preview.url)
-        else setMask(preview)
+      const checked = mask ?? await reviewMask(person.blob, consent, abort.signal, category)
+      if (abort.signal.aborted) {
+        if (!mask) URL.revokeObjectURL(checked.url)
         return
       }
-      const image = await generatePreview({ merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: mask.token, confirmation: mask.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
+      if (reviewOnly) {
+        setMask(checked)
+        return
+      }
+      if (!mask) URL.revokeObjectURL(checked.url)
+      setProgress(1)
+      const image = await generatePreview({ merchantAuth: slug ? undefined : await merchantHeaders(user), sessionToken: checked.token, confirmation: checked.confirmation, person: person.blob, garment: slug ? undefined : source?.blob, slug, type: 'ready-made', style: 'Standard', category, quality, onProgress: setProgress, consent, signal: abort.signal })
       if (abort.signal.aborted) URL.revokeObjectURL(image)
       else { setMask(null); setResult(image); setView('after') }
     } catch (e) {
@@ -137,7 +143,7 @@ function TrialSession({ slug }: { slug?: string }) {
           code === 'INVALID_PHOTO' ? t('imageError') : t('error'))
       }
     }
-    finally { setBusy(false) }
+    finally { setProgress(0); setBusy(false) }
   }
   if (loading) return <div className="content-wrap"><Notice>{t('linkLoading')}</Notice></div>
   if (slug && !trial) return <div className="content-wrap narrow"><PageHeading title={t('missing')} description={t('missingText')} /><Link to="/" className="button button-outline">{t('back')}</Link></div>
@@ -146,7 +152,7 @@ function TrialSession({ slug }: { slug?: string }) {
   const ready = Boolean(person && (slug ? trial : source) && consent && supported && !detecting)
   const choices = [
     ['ready-made', 'tops', 'tops'], ['ready-made', 'one-pieces', 'dress'],
-    ['saree', 'one-pieces', 'sareeSet'], ['fabric', 'tops', 'fabric'], ['ready-made', 'bottoms', 'bottoms']
+    ['saree', 'one-pieces', 'sareeSet'], ['fabric', 'tops', 'mensKurta'], ['fabric', 'tops', 'fabric'], ['ready-made', 'bottoms', 'bottoms']
   ] as const
   return <div className="content-wrap">
     <PageHeading eyebrow={t('tagline')} title={trial?.title || t('tryTitle')} description={trial ? trial.shopName : t('tryDesc')} />
@@ -159,10 +165,15 @@ function TrialSession({ slug }: { slug?: string }) {
           <>
             <div className="outfit-options" aria-label={t('garmentType')}>
               {choices.map(([kind, target, label]) => <button type="button" key={label}
-                aria-pressed={type === kind && (kind !== 'ready-made' || category === target)}
-                onClick={() => choose(kind, target)}>{t(label)}</button>)}
+                aria-pressed={type === kind && (kind === 'fabric' ? (style === 'Kurta') === (label === 'mensKurta') : category === target)}
+                onClick={() => {
+                  choose(kind, target)
+                  if (label === 'mensKurta') {
+                    setStyle('Kurta'); setNeckline('mandarin'); setSleeve('full')
+                  }
+                }}>{t(label)}</button>)}
             </div>
-            <p className="muted">{t(type === 'ready-made' ? 'optionalHint' : 'swatchHint')}</p>
+            <p className="muted">{t(type === 'ready-made' ? 'optionalHint' : type === 'saree' ? 'sariHint' : 'swatchHint')}</p>
             <ImagePicker label={t(type === 'ready-made' ? 'garment' : type)} image={garment} onChange={v => {
               detection.current?.abort(); setDetecting(false); setSuggestion('')
               setGarment(v); resetResult()
@@ -172,6 +183,8 @@ function TrialSession({ slug }: { slug?: string }) {
             {type !== 'ready-made' && <label className="field">{t('style')}
               <select value={style} onChange={e => {
                 setStyle(e.target.value)
+                setNeckline(e.target.value === 'Kurta' ? 'mandarin' : 'round')
+                setSleeve(e.target.value === 'Kurta' ? 'full' : 'short')
                 if (type === 'fabric') setCategory(fabricCategory(e.target.value))
                 resetResult()
               }}>
@@ -184,7 +197,7 @@ function TrialSession({ slug }: { slug?: string }) {
           <ImagePicker label={t('blouse')} image={blouse} onChange={v => { setBlouse(v); resetResult() }} /></>}
         {!trial && (type === 'saree' || type === 'fabric' || (!garment && category !== 'bottoms')) && <>
           <label className="field">{t('neckline')}<select value={neckline} onChange={e => { setNeckline(e.target.value); resetResult() }}>
-            {(['round', 'vNeck', 'boat', 'high']).map(v => <option key={v} value={v}>{t(v as 'round' | 'vNeck' | 'boat' | 'high' | 'formal' | 'mandarin')}</option>)}
+            {(style === 'Kurta' ? ['mandarin', 'round', 'vNeck'] : ['round', 'vNeck', 'boat', 'high']).map(v => <option key={v} value={v}>{t(v as 'round' | 'vNeck' | 'boat' | 'high' | 'formal' | 'mandarin')}</option>)}
           </select></label>
           <label className="field">{t('sleeve')}<select value={sleeve} onChange={e => { setSleeve(e.target.value); resetResult() }}>
             {(['short', 'half', 'full'] as const).map(v => <option key={v} value={v}>{t(v)}</option>)}
@@ -223,17 +236,19 @@ function TrialSession({ slug }: { slug?: string }) {
           <p>{t('maskHint')}</p>
           <button type="button" className="button button-outline" onClick={resetResult}>{t('cancel')}</button>
         </div>}
+        {!mask && !busy && <button type="button" className="text-button" disabled={!ready}
+          onClick={() => void generate(true)}>{t('checkMask')}</button>}
         {error && <Notice tone="error">{error}</Notice>}
         <button type="button" className="button button-primary full-width" disabled={!ready || busy} onClick={() => void generate()}>
           {busy && <span className="spinner" aria-hidden="true" />}
-          {busy ? (mask ? t('rendering') + ' · ' + progress + '%' : t('loading')) : mask ? t('confirmMask') : t('checkMask')} {!busy && <Icon name="arrow" />}
+          {busy ? (progress > 0 ? t('rendering') + ' · ' + progress + '%' : t('loading')) : mask ? t('confirmMask') : t('generate')} {!busy && <Icon name="arrow" />}
         </button>
       </section>
     </fieldset>
     {busy && <div className="generating-card" role="status" aria-live="polite">
-      <strong>{mask ? t('rendering') + ' · ' + progress + '%' : t('loading')}</strong>
+      <strong>{progress > 0 ? t('rendering') + ' · ' + progress + '%' : t('loading')}</strong>
       <p className="muted">{t('visual')}</p>
-      {mask ? <progress className="render-progress" max={100} value={progress} /> : <div className="shimmer-bar" />}
+      {progress > 0 ? <progress className="render-progress" max={100} value={progress} /> : <div className="shimmer-bar" />}
       <button type="button" className="button button-outline" onClick={() => controller.current?.abort()}>{t('cancel')}</button>
     </div>}
     {contact && trial && slug && <div className="inline-actions inquiry">

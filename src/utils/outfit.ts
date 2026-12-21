@@ -21,9 +21,10 @@ export async function outfitReference(o: Options): Promise<Blob> {
   c.fillStyle = '#f7f6f2'
   c.fillRect(0, 0, 640, 960)
   const sari = o.type === 'saree'
+  const kurta = o.type === 'fabric' && o.style === 'Kurta'
   const long = o.category === 'one-pieces'
   const hem = long ? 902 : o.style === 'Kurti' || o.style === 'Kurta' ? 795 : 686
-  async function panel(path: string, color: string, texture?: Blob, trim = false) {
+  async function panel(path: string, color: string, texture?: Blob, trim = false, bounds = [40, 70, 560, 820]) {
     const shape = new Path2D(path)
     c.save()
     c.clip(shape)
@@ -31,9 +32,21 @@ export async function outfitReference(o: Options): Promise<Blob> {
     c.fillRect(0, 0, 640, 960)
     if (texture) {
       const img = await createImageBitmap(texture)
-      const edge = Math.min(img.width, img.height) * .72
-      for (let y = 0; y < 960; y += 240) for (let x = 0; x < 640; x += 240)
-        c.drawImage(img, (img.width-edge)/2, (img.height-edge)/2, edge, edge, x, y, 241, 241)
+      // Map one complete design to each panel, including its hem and borders.
+      // Mirror narrow fabric margins instead of repeating a central square.
+      const [x, y, w, h] = bounds
+      if (sari && texture === o.blouse) {
+        c.drawImage(img, x, y, w, h)
+      } else {
+        c.drawImage(img, x, y, w, h)
+        for (const edge of [x, x + w]) {
+          c.save()
+          c.translate(2 * edge, 0)
+          c.scale(-1, 1)
+          c.drawImage(img, x, y, w, h)
+          c.restore()
+        }
+      }
       img.close()
     } else if (trim) {
       c.fillStyle = '#edc884'
@@ -54,20 +67,37 @@ export async function outfitReference(o: Options): Promise<Blob> {
   if (o.category === 'bottoms') {
     await panel('M190 165 H450 L552 870 Q320 940 88 870Z', o.shade, undefined, true)
   } else {
-    const neck = o.neckline === 'vNeck' ? 'L320 209 L390 95' :
+    const neck = o.neckline === 'mandarin' ? 'Q320 173 390 95' : o.neckline === 'vNeck' ? 'L320 209 L390 95' :
       o.neckline === 'boat' ? 'Q320 140 390 95' : o.neckline === 'high' ? 'L260 70 H380 L390 95' : 'Q320 242 390 95'
     const length = { short: 275, half: 365, full: 558 }[o.sleeve] || 275
     const separate = sari || o.style === 'Lehenga choli'
     const width = o.style === 'Gown' || o.style === 'Anarkali' ? 82 : long ? 133 : 169
     const end = separate ? 356 : hem
-    const body = 'M250 95 ' + neck + ' L496 135 L603 '+length+' L517 '+(length+32)+' L466 249 L436 346 L'+(640-width)+' '+end+' Q320 '+(end+38)+' '+width+' '+end+' L204 346 L174 249 L123 '+(length+32)+' L37 '+length+' L144 135Z'
-    await panel(body, sari ? o.blouseShade : o.shade, sari ? o.blouse : o.garment, o.type !== 'ready-made')
-    if (separate) await panel(skirt, o.shade, o.garment, true)
+    const body = kurta
+      ? 'M250 95 ' + neck + ' L484 123 L601 '+length+' L513 '+(length+22)+' L458 258 L466 790 Q320 812 174 790 L182 258 L127 '+(length+22)+' L39 '+length+' L156 123Z'
+      : 'M250 95 ' + neck + ' L496 135 L603 '+length+' L517 '+(length+32)+' L466 249 L436 346 L'+(640-width)+' '+end+' Q320 '+(end+38)+' '+width+' '+end+' L204 346 L174 249 L123 '+(length+32)+' L37 '+length+' L144 135Z'
+    await panel(body, sari ? o.blouseShade : o.shade, sari ? o.blouse : o.garment, o.type !== 'ready-made', [36, 90, 568, Math.max(length+32, end+20)-90])
+    if (kurta) {
+      if (o.neckline === 'mandarin') {
+        await panel('M250 95 L252 63 Q320 91 388 63 L390 95 Q320 173 250 95Z', o.shade, o.garment, false, [250, 63, 140, 72])
+      }
+      const start = o.neckline === 'vNeck' ? 210 : o.neckline === 'round' ? 169 : 135
+      c.fillStyle = '#180e1733'
+      c.fillRect(309, start, 22, 145)
+      c.fillStyle = '#f4dbad'
+      for (let i = 0; i < 4; i++) {
+        c.beginPath(); c.arc(320, start + 17 + i * 36, 4, 0, Math.PI * 2); c.fill()
+      }
+    }
+    if (separate) await panel(skirt, o.shade, o.garment, true, [86, 370, 468, 548])
     if (sari) {
       c.save()
       if (o.style === 'Gujarati seedha pallu') { c.translate(640,0); c.scale(-1,1) }
-      await panel('M159 365 Q310 298 395 92 L488 127 Q378 399 199 496Z', o.shade, o.pallu || o.garment, true)
-      await panel('M395 92 L488 127 L539 742 L428 774Z', o.shade, o.pallu || o.garment, true)
+      const drape = o.pallu || o.garment
+      await panel('M395 92 L488 127 L539 742 L428 774Z', o.shade, drape, true, [395, 92, 144, 682])
+      // Wrap the fabric across the torso and tuck it into the waist.
+      await panel('M187 327 Q316 280 395 92 L488 127 Q441 260 449 410 Q313 462 184 432Z',
+        o.shade, drape, true, [184, 92, 304, 354])
       c.restore()
     }
   }

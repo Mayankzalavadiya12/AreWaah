@@ -1,5 +1,6 @@
 export const extra = {
   en: {
+    mensKurta: 'Men’s kurta', sariHint: 'Use a flat photo of the saree or fabric. Add a blouse front or a pallu separately if you have one. Only the visible outfit can change.',
     activity: 'Account activity', imagesMade: 'Images generated', logins: 'Sign-ins', lastLogin: 'Last sign-in', cloudSynced: 'This server · Synced to Firestore', syncPending: 'This server · Sync pending', localOnly: 'This server only · Firestore disconnected', activityError: 'Activity unavailable. Check the server connection.',
     blouseColour: 'Blouse colour',
     dress: 'Dress',
@@ -17,7 +18,7 @@ export const extra = {
     steps: 'steps',
     rendering: 'Creating preview',
     localShop: 'Local showroom', localHint: 'Test a ready-made top on this Mac. Links work only on this Mac and expire after one hour or a server restart. Keep this tab open to revoke your link.',
-    checkMask: 'Check photo', confirmMask: 'Confirm area and generate', maskHint: 'Only the red area can change. If it covers skin, hair or anything outside your clothing, cancel and choose another photo.',
+    checkMask: 'Review clothing area first (optional)', confirmMask: 'Confirm area and generate', maskHint: 'Only the red area can change. If it covers skin, hair or anything outside your clothing, cancel and choose another photo.',
     emailPending: 'Your email is not verified in Firebase yet. Open the latest AreyWaah verification email, then refresh account access.',
     merchantPending: 'Your email is verified. Merchant approval is required before publishing.',
     authNetwork: 'Unable to reach Firebase. Check your connection and try again.',
@@ -46,6 +47,7 @@ export const extra = {
     styleNehru: 'Nehru jacket', styleKurti: 'Kurti', styleAnarkali: 'Anarkali', styleLehenga: 'Lehenga choli'
   },
   hi: {
+    mensKurta: 'पुरुषों का कुर्ता', sariHint: 'साड़ी या कपड़े की सपाट फ़ोटो दें। चाहें तो ब्लाउज़ का सामने वाला हिस्सा और पल्लू अलग से जोड़ें। फ़ोटो में दिख रहे कपड़े ही बदलेंगे।',
     activity: 'खाते की गतिविधि', imagesMade: 'बनी हुई तस्वीरें', logins: 'लॉगिन', lastLogin: 'पिछला लॉगिन', cloudSynced: 'इस सर्वर से Firestore में सेव हुआ', syncPending: 'सिंक बाकी है', localOnly: 'सिर्फ़ इस सर्वर पर · Firestore जुड़ा नहीं है', activityError: 'गतिविधि उपलब्ध नहीं है।',
     blouseColour: 'ब्लाउज़ का रंग',
     dress: 'ड्रेस',
@@ -63,7 +65,7 @@ export const extra = {
     steps: 'चरण',
     rendering: 'प्रीव्यू बन रहा है',
     localShop: 'लोकल शोरूम', localHint: 'इस Mac पर रेडीमेड टॉप आज़माएँ। लिंक इसी Mac पर एक घंटे तक या सर्वर रीस्टार्ट होने तक चलेगा। लिंक रद्द करने के लिए यह टैब खुला रखें।',
-    checkMask: 'फ़ोटो जाँचें', confirmMask: 'क्षेत्र की पुष्टि करके प्रीव्यू बनाएँ', maskHint: 'सिर्फ़ लाल हिस्से में बदलाव होगा। अगर इसमें त्वचा, बाल या कपड़ों के बाहर का हिस्सा दिखे, तो रद्द करके दूसरी फ़ोटो चुनें।',
+    checkMask: 'पहले कपड़ों का क्षेत्र देखें (वैकल्पिक)', confirmMask: 'क्षेत्र की पुष्टि करके प्रीव्यू बनाएँ', maskHint: 'सिर्फ़ लाल हिस्से में बदलाव होगा। अगर इसमें त्वचा, बाल या कपड़ों के बाहर का हिस्सा दिखे, तो रद्द करके दूसरी फ़ोटो चुनें।',
     emailPending: 'Firebase में आपका ईमेल अभी सत्यापित नहीं है। नवीनतम AreyWaah सत्यापन ईमेल खोलें और फिर खाते की पहुँच जाँचें।',
     merchantPending: 'आपका ईमेल सत्यापित है। प्रकाशन से पहले व्यापारी की मंजूरी आवश्यक है।',
     authNetwork: 'Firebase से संपर्क नहीं हो सका। कनेक्शन जाँचें और फिर प्रयास करें।',
@@ -92,6 +94,7 @@ export const extra = {
     styleNehru: 'नेहरू जैकेट', styleKurti: 'कुर्ती', styleAnarkali: 'अनारकली', styleLehenga: 'लहंगा चोली'
   },
   gu: {
+    mensKurta: 'પુરુષોનો કુરતો', sariHint: 'સાડી કે કાપડનો સપાટ ફોટો આપો. ઇચ્છો તો બ્લાઉઝનો આગળનો ભાગ અને પલ્લુ અલગથી ઉમેરો. ફોટામાં દેખાતાં કપડાં જ બદલાશે.',
     activity: 'ખાતાની પ્રવૃત્તિ', imagesMade: 'બનાવેલી છબીઓ', logins: 'લૉગિન', lastLogin: 'છેલ્લું લૉગિન', cloudSynced: 'આ સર્વરથી Firestore માં સાચવ્યું', syncPending: 'સિંક બાકી છે', localOnly: 'ફક્ત આ સર્વર પર · Firestore જોડાયેલ નથી', activityError: 'પ્રવૃત્તિ ઉપલબ્ધ નથી.',
     blouseColour: 'બ્લાઉઝનો રંગ',
     dress: 'ડ્રેસ',
@@ -109,7 +112,7 @@ export const extra = {
     steps: 'પગલાં',
     rendering: 'પ્રીવ્યૂ બની રહ્યો છે',
     localShop: 'સ્થાનિક શોરૂમ', localHint: 'આ Mac પર રેડીમેડ ટોપ અજમાવો. લિંક ફક્ત આ Mac પર એક કલાક સુધી અથવા સર્વર ફરી શરૂ થાય ત્યાં સુધી ચાલશે. લિંક રદ કરવા આ ટૅબ ખુલ્લી રાખો.',
-    checkMask: 'ફોટો તપાસો', confirmMask: 'વિસ્તારની પુષ્ટિ કરીને પ્રીવ્યૂ બનાવો', maskHint: 'ફક્ત લાલ ભાગ બદલાઈ શકે છે. જો તેમાં ત્વચા, વાળ કે કપડાંની બહારનો ભાગ દેખાય તો રદ કરીને બીજો ફોટો પસંદ કરો.',
+    checkMask: 'પહેલાં કપડાંનો વિસ્તાર જુઓ (વૈકલ્પિક)', confirmMask: 'વિસ્તારની પુષ્ટિ કરીને પ્રીવ્યૂ બનાવો', maskHint: 'ફક્ત લાલ ભાગ બદલાઈ શકે છે. જો તેમાં ત્વચા, વાળ કે કપડાંની બહારનો ભાગ દેખાય તો રદ કરીને બીજો ફોટો પસંદ કરો.',
     emailPending: 'Firebaseમાં તમારો ઈમેલ હજી ચકાસાયેલો નથી. છેલ્લો AreyWaah ચકાસણી ઈમેલ ખોલો અને પછી ખાતાની ઍક્સેસ ફરી તપાસો.',
     merchantPending: 'તમારો ઈમેલ ચકાસાયેલો છે. પ્રકાશન પહેલાં વેપારીની મંજૂરી જરૂરી છે.',
     authNetwork: 'Firebase સાથે જોડાણ થઈ શક્યું નથી. કનેક્શન તપાસીને ફરી પ્રયાસ કરો.',

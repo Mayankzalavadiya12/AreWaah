@@ -30,13 +30,54 @@ def usable_face(a: Analysis) -> bool:
             and face[:, 1].max() < a.pose[[11, 12], 1].min())
 
 
+def upper_crop(analysis: Analysis) -> bool:
+    hips = analysis.pose[[23, 24], 1]
+    return bool(np.all(hips >= .92) and
+                (np.any(hips > 1) or np.any(analysis.visibility[[23, 24]] < .8)))
+
+
+def visible_bodice(analysis, labels, size):
+    """Restrict a waist-up preview to visible, shoulder-connected fabric."""
+    import cv2
+    width, height = size
+    pose, scores = analysis.pose, analysis.confidence
+    if labels is None or labels.shape != (height, width):
+        raise ValueError("MASK_UNCERTAIN")
+    left, right = pose[[11, 12]]
+    if (np.min(analysis.visibility[[11, 12]]) < .8 or abs(left[0] - right[0]) < .15
+            or max(left[1], right[1]) > .78):
+        raise ValueError("MASK_UNCERTAIN")
+    garment = np.isin(labels, [3, 4]) & (scores[4] > .55)
+    garment &= np.max(scores[[1, 2, 3, 5]], axis=0) < .2
+    cutoff = max(left[1], right[1]) + .04
+    if usable_face(analysis):
+        cutoff = analysis.face[:, 1].max() + .015
+    garment[:int(np.ceil(cutoff * height))] = False
+    guard = np.isin(labels, [1, 2, 9, 11, 13]) | (scores[1] > .12) | (scores[3] > .12)
+    radius = max(2, int(min(size) * .009))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+    garment[cv2.dilate(guard.astype(np.uint8), kernel) != 0] = False
+    _, regions = cv2.connectedComponents(garment.astype(np.uint8))
+    x0, x1 = sorted(int(p[0] * width) for p in (left, right))
+    y = int(max(left[1], right[1]) * height)
+    ids = regions[y:min(height, y + height // 4), x0:x1]
+    editable = garment & np.isin(regions, np.unique(ids[ids > 0]))
+    if not .02 <= editable.mean() <= .75:
+        raise ValueError("MASK_UNCERTAIN")
+    return editable, ~editable
+
+
 def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, category="tops"):
     """Propose a narrow torso edit region. Reject missing or ambiguous evidence."""
     width, height = size
     face, pose, vis, scores = analysis.face, analysis.pose, analysis.visibility, analysis.confidence
     if (pose.shape != (33, 2) or vis.shape != (33,) or scores.shape != (6, height, width)
             or not all(np.isfinite(a).all() for a in (pose, vis, scores))
-            or np.any(pose[[11, 12, 23, 24]] < 0) or np.any(pose[[11, 12, 23, 24]] > 1)):
+            or np.any(pose[[11, 12]] < 0) or np.any(pose[[11, 12]] > 1)):
+        raise ValueError("MASK_UNCERTAIN")
+    if upper_crop(analysis) and category in ("one-pieces", "tops"):
+        return visible_bodice(analysis, labels, size)
+    if np.any(pose[[23, 24]] < 0) or np.any(pose[[23, 24]] > 1):
         raise ValueError("MASK_UNCERTAIN")
     anchored = usable_face(analysis)
     if anchored:
@@ -101,8 +142,12 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, c
         skin_or_hair = np.max(scores[[1, 2, 3, 5]], axis=0) > .3
         editable = near_top & (scores[4] > .22) & ~skin_or_hair
         if category != "tops":
+            # A cropped dress can end above the knees. Require evidence of
+            # clothing below the hips instead of depending on knee landmarks.
             if np.any(vis[[25, 26]] < .55):
-                raise ValueError("MASK_UNCERTAIN")
+                below = int((hip_y + .06) * height)
+                if (top & clothes)[below:].sum() < .015 * height * width:
+                    raise ValueError("MASK_UNCERTAIN")
             height_limit = height
         editable[height_limit:] = False
         if anchored:
@@ -120,10 +165,18 @@ def propose_tops_masks(analysis: Analysis, size: tuple[int, int], labels=None, c
                 raise ValueError("MASK_UNCERTAIN")
             anchors = np.concatenate([anchors, components[lower & editable]])
         editable &= np.isin(components, np.unique(anchors))
+        # The expanded outfit mask must never include bare arms or hands.
+        editable[np.isin(labels, [1, 2, 9, 11, 12, 13, 14, 15, 17])] = False
     if not anchored:
         # Without a dependable face, lock the entire frame through both
         # shoulders, with an extra neck margin scaled to the torso.
         cutoff = max(ls[1], rs[1]) + .08 * (hip_y - shoulder_y)
+        if labels is not None and len(face) >= 468 and np.isfinite(face).all():
+            # Side-facing landmarks can fail the frontal check. Use the
+            # lowest detected chin plus a margin to retain covered shoulders.
+            chin = face[:, 1].max()
+            if 0 < chin < shoulder_y and (labels == 1).any():
+                cutoff = chin + .04 * (hip_y - shoulder_y)
         editable[:int(np.ceil(cutoff * height))] = False
         if labels is not None:
             editable[np.isin(labels, [1, 2, 9, 11, 13])] = False
@@ -156,9 +209,26 @@ def validate_alignment(original: Analysis, candidate: Analysis):
     anchored = usable_face(original) and candidate.face.shape[0] >= 468
     indices = [0, 11, 12, 13, 14, 23, 24, 25, 26] if anchored else [11, 12, 23, 24, 13, 14, 25, 26]
     visible = (original.visibility[indices] >= .8) & (candidate.visibility[indices] >= .8)
-    if not visible[:3 if anchored else 4].all() or visible.sum() < 5:
+    if upper_crop(original):
+        indices = [0, 11, 12, 13, 14, 15, 16] if anchored else [11, 12, 13, 14, 15, 16]
+        visible = (original.visibility[indices] >= .8) & (candidate.visibility[indices] >= .8)
+        if not visible[:3 if anchored else 2].all() or (not anchored and visible.sum() < 4):
+            raise ValueError("ALIGNMENT_FAILED")
+    elif not visible[:3 if anchored else 4].all() or visible.sum() < 5:
         raise ValueError("ALIGNMENT_FAILED")
-    delta = np.linalg.norm(original.pose[indices][visible] - candidate.pose[indices][visible], axis=1)
+    points = np.asarray(indices)[visible]
+    offsets = original.pose[points] - candidate.pose[points]
+    delta = np.linalg.norm(offsets, axis=1)
+    # A drape changes the apparent width at the hips. For a cropped lower
+    # body, verify pelvis centre, each axis and both wrists independently.
+    if anchored and not upper_crop(original) and np.all(original.visibility[[25, 26]] < .55):
+        required = [15, 16, 23, 24]
+        if np.all(original.visibility[required] >= .8) and np.all(candidate.visibility[required] >= .8):
+            shift = original.pose[required] - candidate.pose[required]
+            hips = np.isin(points, [23, 24])
+            if (np.linalg.norm(shift[2:].mean(axis=0)) <= .025 and
+                    np.max(np.linalg.norm(shift[:2], axis=1)) <= .025):
+                delta[hips] = np.max(np.abs(offsets[hips]), axis=1)
     if not np.isfinite(delta).all() or np.max(delta) > .035:
         raise ValueError("ALIGNMENT_FAILED")
     # Face geometry is a positioning check, not an identity check.
